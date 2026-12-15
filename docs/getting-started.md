@@ -6,7 +6,7 @@
 pip install jabberjay
 ```
 
-Requires **Python ≥ 3.12**. Models are downloaded from Hugging Face Hub on first use and cached locally — no manual setup required.
+Requires **Python ≥ 3.13**. Models are downloaded from Hugging Face Hub on first use and cached locally — no manual setup required.
 
 ---
 

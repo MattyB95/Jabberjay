@@ -24,7 +24,7 @@ Synthetic voice detection is a fragmented landscape — state-of-the-art models 
 pip install jabberjay
 ```
 
-Requires Python ≥ 3.12.
+Requires Python ≥ 3.13.
 
 ```python
 from Jabberjay import Jabberjay

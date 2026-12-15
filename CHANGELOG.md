@@ -13,6 +13,59 @@ _Nothing yet._
 
 ---
 
+## [0.3.0] — 2026-12-15
+
+Drops Python 3.12 support so the whole project can move to librosa 1.1, plus
+a full dependency refresh. No changes to Jabberjay's code or results.
+
+### Removed
+- **Python 3.12 support** — `requires-python` is now `>=3.13`, matching
+  librosa 1.1's own floor. CI matrix, trove classifiers, `black` targets, and
+  the README and docs updated to match
+
+### Dependencies
+- `transformers` 5.23.0 → 5.27.1, `huggingface-hub` 2.4.0 → 2.7.0,
+  `scikit-learn` 1.9.1 → 1.10.0, `numpy` 2.5.4 → 2.5.5, `PyYAML` 6.0.3 →
+  6.0.5, `soxr` 1.2.0 (lockfile; verified with the integration suite — every
+  model, including the pickled Classical KNN under scikit-learn 1.10, still
+  matches its recorded reference scores)
+- `librosa` 1.0.1 → 1.1.0 (requires Python ≥ 3.13, hence the drop above)
+- New transitive dependencies: `transformers` now pulls in `kernels` 0.19.1
+  (which emits harmless `DeprecationWarning`s about `Py_tp_repr` slots on
+  Python 3.15) and, via `typer` 0.29, `pydantic` 2.14
+- Lockfile refreshed to the latest compatible release of every package
+  (including `filelock` 4.6.1, `certifi` 2026.11.20, `regex` 2026.12.10)
+- Runtime dependency floors raised to these versions:
+  `transformers>=5.27.1`, `huggingface-hub>=2.7.0`, `scikit-learn>=1.10.0`,
+  `numpy>=2.5.5`, `PyYAML>=6.0.5`, `librosa>=1.1.0`, `loguru>=0.8.0`
+- Dev: `ty` 0.0.104 → 1.4.0 (major version jump; no config or code changes
+  needed), `black` 26.12.0, `ruff` 0.17.7, `mkdocs-material` 9.8.2,
+  `mkdocstrings-python` 2.0.11 (`pymdown-extensions` 12.3 → 14.0, docs build
+  unchanged), `coverage` 7.18.0; `astral-sh/setup-uv` 10.4.2,
+  `github/codeql-action` 4.39.7. Dev dependency floors raised to these
+  versions
+
+### Changed
+- **`soundfile` no longer declared directly** — Jabberjay never imports it;
+  it is used only by `librosa` to decode audio, and `librosa` already requires
+  it, so it is still installed
+- **Dependency upper bounds removed** — `numpy`, `torch`, and `torchaudio` no
+  longer carry `<3` caps, so Jabberjay no longer blocks a future major release
+  in users' environments; the integration suite and Dependabot catch breaking
+  releases instead
+- **Integration tests run on release PRs** — the real-weights integration
+  workflow now also runs on pull requests into `main`, so every release is
+  verified against real model weights before it is published (previously
+  weekly and manual only); it is a required check for merging into `main`
+- Integration workflow timeout lowered from 30 to 15 minutes
+- `ty` now type-checks against Python 3.13, the oldest supported version, so
+  use of newer-only APIs is caught
+- PyPI project page links to the documentation site; `SECURITY.md` points to
+  GitHub private vulnerability reporting; stale secrets note removed from the
+  CI workflow (publishing uses trusted publishing, not API tokens)
+
+---
+
 ## [0.2.0] — 2026-11-24
 
 ### Fixed
@@ -739,7 +792,8 @@ _Nothing yet._
 - Command-line interface (`jabberjay <audio>`)
 - GitHub Actions CI workflow and ruff linting
 
-[Unreleased]: https://github.com/MattyB95/Jabberjay/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/MattyB95/Jabberjay/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/MattyB95/Jabberjay/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MattyB95/Jabberjay/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/MattyB95/Jabberjay/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/MattyB95/Jabberjay/compare/v0.1.1...v0.1.2

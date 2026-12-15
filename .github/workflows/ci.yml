@@ -5,10 +5,10 @@
 # develop  → lint + test + publish a pre-release (.devN) to TestPyPI
 # main     → lint + test + publish the release version to PyPI
 #
-# Required GitHub secrets
-# -----------------------
-# TEST_PYPI_API_TOKEN  – token from https://test.pypi.org/manage/account/token/
-# PYPI_API_TOKEN       – token from https://pypi.org/manage/account/token/
+# Publishing
+# ----------
+# No API tokens or secrets: both jobs use PyPI / TestPyPI trusted publishing
+# (OIDC, via `id-token: write`), configured on each index's project settings.
 #
 # Version strategy
 # ----------------
@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
