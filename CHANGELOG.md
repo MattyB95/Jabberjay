@@ -58,6 +58,10 @@ a full dependency refresh. No changes to Jabberjay's code or results.
   verified against real model weights before it is published (previously
   weekly and manual only); it is a required check for merging into `main`
 - Integration workflow timeout lowered from 30 to 15 minutes
+- **CodeQL scans GitHub Actions workflows again** — `codeql.yml` now analyses
+  `actions` alongside `python`, restoring the workflow scanning the earlier
+  CodeQL default setup did (its `/language:actions` results had gone stale
+  since September)
 - `ty` now type-checks against Python 3.13, the oldest supported version, so
   use of newer-only APIs is caught
 - PyPI project page links to the documentation site; `SECURITY.md` points to
