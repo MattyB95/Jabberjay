@@ -46,7 +46,7 @@ Spoof ❌ (97.8% confidence, model=HuBERT)
 pip install jabberjay
 ```
 
-Requires Python ≥ 3.12. Models are downloaded from Hugging Face Hub on first use and cached locally.
+Requires Python ≥ 3.13. Models are downloaded from Hugging Face Hub on first use and cached locally.
 
 ---
 
@@ -331,7 +331,7 @@ If you use Jabberjay in your research, please cite it. GitHub's **"Cite this rep
   title   = {Jabberjay},
   year    = {2026},
   url     = {https://github.com/MattyB95/Jabberjay},
-  version = {0.2.0},
+  version = {0.3.0},
   doi     = {10.5281/zenodo.19056977},
 }
 ```

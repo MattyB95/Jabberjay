@@ -6,8 +6,11 @@
 # suite mocks all model loading, so this is the only check that catches a
 # genuine upstream API break (torch, transformers, librosa, torchaudio).
 #
-# Not part of the PR gate — it is slow and depends on external services.
-# Runs weekly and on manual dispatch.
+# Runs weekly, on manual dispatch, and on pull requests into main (i.e.
+# release PRs), so every release is checked against real weights before it
+# is published. The "Full model sweep" job is a required status check in the
+# main branch ruleset, so a HuggingFace Hub outage will hold a release until
+# it passes; rename the job only together with that ruleset entry.
 
 name: Integration
 
@@ -15,19 +18,27 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '0 6 * * 1'  # every Monday at 06:00 UTC
+  pull_request:
+    branches: [ main ]
 
 permissions:
   contents: read
+
+# A newer push to a release PR supersedes its in-flight run
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   smoke:
     name: Full model sweep
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A cold run (every model downloaded) took under 7 min on 0.2.0 (#92)
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.15"
           enable-cache: true
