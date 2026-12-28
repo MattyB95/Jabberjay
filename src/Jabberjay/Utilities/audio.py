@@ -127,9 +127,10 @@ def read_audio_file(
             else:
                 out[n : n + m] = block[:, 0]
             n += m
-    if n < out.shape[0]:  # the header overstated the length
-        out = out[:n].copy()
-    return out, sr
+    # If the header overstated the length, return a view of the decoded part
+    # rather than a trimmed copy, which would briefly hold two waveforms near
+    # the cap. The unused tail is bounded by the same cap as any valid file.
+    return out[:n], sr
 
 
 def prepare_audio(

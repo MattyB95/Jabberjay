@@ -288,6 +288,23 @@ class TestReadAudioFile:
         assert y.shape == (400_000,)
         assert peak < 1.5 * y.nbytes
 
+    def test_peak_memory_when_header_slightly_overstates(self, tmp_path, monkeypatch):
+        # the buffer is sized from the header; trimming the few missing frames
+        # must shrink it in place, not copy the whole waveform
+        import tracemalloc
+
+        monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 20_000)
+        monkeypatch.setattr(audio, "_header_frames", lambda f: f.frames + 50)
+        path = self._write(tmp_path, np.zeros(400_000), 8000)
+        tracemalloc.start()
+        try:
+            y, _ = read_audio_file(path)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert y.shape == (400_000,)
+        assert peak < 1.5 * y.nbytes
+
     @pytest.mark.parametrize("claimed", [0, 10, 10**9])
     def test_header_frame_count_is_not_trusted(self, tmp_path, monkeypatch, claimed):
         # unknown, understated (buffer grows) or overstated (trimmed to fit);
@@ -299,7 +316,6 @@ class TestReadAudioFile:
         with patch.object(audio, "_header_frames", return_value=claimed):
             y, _ = read_audio_file(path)
         np.testing.assert_array_equal(y, expected)
-        assert y.base is None or y.base.shape == y.shape
 
     def test_lower_limit_for_a_model(self, tmp_path):
         path = self._write(tmp_path, np.zeros(4000 * 3), 4000)
