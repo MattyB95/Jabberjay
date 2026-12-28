@@ -19,7 +19,8 @@ Jabberjay follows [PEP 440](https://peps.python.org/pep-0440/) versioning, aimin
   affected, and the advisory was failing the lint job and blocking the test
   matrix
 - **`sync-develop.yml` no longer wipes unreleased work** — it resets `develop`
-  to `main` only when a trial merge shows `develop` has nothing `main` lacks.
+  to `main` only when their files are identical, so the reset can never
+  discard anything.
   After a hotfix merged straight into `main`, it now fails with an error
   instead of discarding `develop`'s unreleased commits, and the reset's
   `--force-with-lease` is pinned to the commit that was checked
