@@ -38,9 +38,10 @@ Models differ in how much of a clip they actually score. For a long recording, a
 | RawNet2, DFArena1B, Spectra0, SpectraAASIST, SpectraAASIST3 | The **first ~4 s** (64,600 samples at 16 kHz); shorter clips are looped to fill it |
 | AST                                                    | The **first ~10 s** (1,024 spectrogram frames)                    |
 | VIT                                                    | The whole clip, squeezed into a single spectrogram image          |
-| Wav2Vec2, HuBERT, WavLM, Classical                     | The whole clip                                                    |
+| Wav2Vec2, HuBERT, WavLM                                | The whole clip, **up to 60 s** (longer clips are rejected)        |
+| Classical                                              | The whole clip                                                    |
 
-Audio can be passed at any whole-number sample rate from 4 kHz to 384 kHz — each model resamples to the rate it was trained at (16 kHz, or 22.05 kHz for VIT and Classical). Clips longer than ten minutes are rejected; trim or split them first.
+Audio can be passed at any whole-number sample rate from 4 kHz to 384 kHz — each model resamples to the rate it was trained at (16 kHz, or 22.05 kHz for VIT and Classical). Clips longer than ten minutes are rejected, as are clips over 60 seconds for Wav2Vec2, HuBERT and WavLM, whose memory grows with the clip's length; trim or split them first.
 
 ---
 

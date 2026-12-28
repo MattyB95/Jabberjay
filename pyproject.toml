@@ -57,6 +57,8 @@ dependencies = [
     "PyYAML>=6.0.5",
     "safetensors>=0.8.0",
     "scikit-learn>=1.10.0",
+    # Imported directly: load() decodes through it in bounded blocks
+    "soundfile>=0.14.0",
     "torch>=2.15.0",
     "torchaudio>=2.11.1",
     "transformers>=5.27.1",

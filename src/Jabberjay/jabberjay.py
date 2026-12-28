@@ -5,17 +5,11 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import librosa
 import numpy as np
 from loguru import logger
 
 from Jabberjay.Utilities import model_cache
-from Jabberjay.Utilities.audio import (
-    MAX_DURATION_SECONDS,
-    check_duration,
-    check_sample_rate,
-    prepare_audio,
-)
+from Jabberjay.Utilities.audio import prepare_audio, read_audio_file
 from Jabberjay.Utilities.enum_handler import (
     Dataset,
     EnumAction,
@@ -171,22 +165,16 @@ class Jabberjay:
         """
         path = os.fspath(path)
         logger.debug(f"Loading audio file: {path}")
-        # librosa 1.0 decodes via soundfile only, which raises an opaque
-        # LibsndfileError ("System error") for a missing path — catch that
-        # here so callers still get a clear FileNotFoundError. A path that
-        # exists but isn't a readable audio file (a directory, a non-audio
-        # file) falls through to librosa and surfaces as ValueError below.
+        # soundfile raises an opaque LibsndfileError ("System error") for a
+        # missing path — catch that here so callers still get a clear
+        # FileNotFoundError. A path that exists but isn't a readable audio
+        # file (a directory, a non-audio file) surfaces as ValueError below.
         if not Path(path).exists():
             raise FileNotFoundError(f"Audio file not found: {path}")
         try:
-            # Decode at most one second past the cap: enough to tell that a
-            # clip is too long without decoding all of a huge file
-            y, sr = librosa.load(path, sr=None, duration=MAX_DURATION_SECONDS + 1)
+            y, sr = read_audio_file(path)
         except (OSError, RuntimeError, EOFError) as exc:
             raise ValueError(f"Failed to load audio from '{path}': {exc}") from exc
-        # Rate first: a bogus header rate also makes the length meaningless
-        check_sample_rate(sr)
-        check_duration(len(y), sr)
         logger.info(f"Loaded {len(y) / sr:.2f}s of audio at {int(sr)}Hz")
         return y, sr
 
@@ -203,7 +191,8 @@ class Jabberjay:
         Args:
             audio: Path to an audio file, or a pre-loaded ``(samples,
                 sample_rate)`` tuple at any whole-number rate from 4 kHz to
-                384 kHz, up to ten minutes long. Samples may be float or
+                384 kHz, up to ten minutes long (60 seconds for HuBERT,
+                Wav2Vec2 and WavLM). Samples may be float or
                 integer PCM, mono or multi-channel (downmixed to mono).
             model: Model to use — a Model member or its name, case-insensitive
                 (e.g. ``"VIT"`` or ``"vit"``).
@@ -217,7 +206,7 @@ class Jabberjay:
         Raises:
             FileNotFoundError: If ``audio`` is a path that doesn't exist.
             ValueError: If the audio is empty, non-finite, wrongly shaped,
-                unreadable, longer than ten minutes or at an unsupported
+                unreadable, longer than its model accepts or at an unsupported
                 sample rate, a required argument is ``None``, or a name is
                 unrecognised (``InvalidChoiceError``, also a ``KeyError``).
 

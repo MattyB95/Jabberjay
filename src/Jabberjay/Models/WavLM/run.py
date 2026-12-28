@@ -1,5 +1,6 @@
 import numpy as np
 
+from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
 from Jabberjay.Utilities.pipeline import run_pipeline
 from Jabberjay.Utilities.types import Label, PredictionScore
 
@@ -16,4 +17,11 @@ LABEL_MAP: dict[str, Label] = {"LABEL_0": "Spoof", "LABEL_1": "Bonafide"}
 
 
 def predict(y: np.ndarray, sr: float) -> list[PredictionScore]:
-    return run_pipeline(MODEL_ID, y, sr, "WavLM", label_map=LABEL_MAP)
+    return run_pipeline(
+        MODEL_ID,
+        y,
+        sr,
+        "WavLM",
+        label_map=LABEL_MAP,
+        max_seconds=MAX_WHOLE_CLIP_SECONDS,
+    )

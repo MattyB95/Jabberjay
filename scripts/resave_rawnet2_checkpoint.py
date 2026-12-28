@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Re-save the RawNet2 checkpoint in torch's zipfile serialization format.
 
-The pinned ``pre_trained_DF_RawNet2.pth`` predates PyTorch 1.6 and uses the
-legacy (non-zip) format, which torch >= 2.16 refuses to load with
+The original ``pre_trained_DF_RawNet2.pth`` (revision ``LEGACY_REVISION``)
+predates PyTorch 1.6 and uses the legacy (non-zip) format, which torch >= 2.16 refuses to load with
 ``weights_only=True``. This script rewrites it with ``torch.save`` so it loads
 safely on current torch, without ever unpickling it with ``weights_only=False``.
 
@@ -11,7 +11,8 @@ safely on current torch, without ever unpickling it with ``weights_only=False``.
        uv run --with "torch==2.15.0" python scripts/resave_rawnet2_checkpoint.py \\
            convert OUTPUT.pth
 
-   This downloads the pinned revision, loads it with ``weights_only=True``,
+   This downloads ``LEGACY_REVISION`` (not Jabberjay's runtime pin, which
+   already points at the converted file), loads it with ``weights_only=True``,
    writes OUTPUT.pth, then reloads OUTPUT.pth and checks that every tensor
    is identical to the original and that it loads into ``RawNet``.
 
@@ -32,10 +33,15 @@ import zipfile
 from pathlib import Path
 
 import torch
+from huggingface_hub import hf_hub_download
 
 from Jabberjay.Models.RawNet2.model import RawNet
 from Jabberjay.Models.RawNet2.run import FILENAME, REPO_ID, _load_config
-from Jabberjay.Utilities.hugging_face import download_pretrained_model
+
+# The legacy (pre-1.6 format) checkpoint this script converts. Jabberjay's
+# runtime pin now points at the converted revision, so conversion must read
+# this one explicitly rather than follow the pin.
+LEGACY_REVISION = "7853bd7b723aeed2ada7ce92684c4c5a3c75627f"
 
 # The first torch release that refuses legacy checkpoints with weights_only=True
 _LEGACY_LOAD_LIMIT = (2, 16)
@@ -90,7 +96,9 @@ def convert(output: Path) -> None:
     if output.exists():
         sys.exit(f"ERROR: {output} already exists; choose another path")
 
-    source = Path(download_pretrained_model(repo_id=REPO_ID, filename=FILENAME))
+    source = Path(
+        hf_hub_download(repo_id=REPO_ID, filename=FILENAME, revision=LEGACY_REVISION)
+    )
     print(f"Source: {source}")
     print(f"  sha256 {_sha256(source)}")
     original = _load(source)

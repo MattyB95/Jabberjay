@@ -7,7 +7,12 @@ import pytest
 import torch
 
 from Jabberjay.Utilities import audio
-from Jabberjay.Utilities.audio import fixed_length, prepare_audio, resample
+from Jabberjay.Utilities.audio import (
+    fixed_length,
+    prepare_audio,
+    read_audio_file,
+    resample,
+)
 
 
 class TestPrepareAudio:
@@ -83,6 +88,22 @@ class TestPrepareAudio:
         with pytest.raises(ValueError, match="longer than 2s"):
             prepare_audio(np.ones(8001), 4000)
 
+    def test_length_checked_before_conversion_and_downmix(self, monkeypatch):
+        # an over-long clip must be refused before the float64 copy of its
+        # integer PCM and the downmix allocate anything (8x its int16 size)
+        import tracemalloc
+
+        monkeypatch.setattr(audio, "MAX_DURATION_SECONDS", 2)
+        too_long = np.zeros((2, 500_000), dtype=np.int16)  # 2 MB, 125s at 4 kHz
+        tracemalloc.start()
+        try:
+            with pytest.raises(ValueError, match="longer than 2s"):
+                prepare_audio(too_long, 4000)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < too_long.nbytes
+
     def test_audio_at_cap_accepted(self, monkeypatch):
         monkeypatch.setattr(audio, "MAX_DURATION_SECONDS", 2)
         y, _ = prepare_audio(np.ones((2, 8000)), 4000)
@@ -139,6 +160,100 @@ class TestPrepareAudio:
             logger.disable("Jabberjay")
         assert not y.any()
         assert any("silence" in m for m in messages)
+
+
+class TestReadAudioFile:
+    def _write(self, tmp_path, data, sr, name="clip.wav"):
+        import soundfile as sf
+
+        path = tmp_path / name
+        sf.write(path, data, sr)
+        return path
+
+    def test_mono_matches_librosa(self, tmp_path):
+        import librosa
+
+        data = np.random.default_rng(0).uniform(-0.5, 0.5, 4000).astype(np.float32)
+        path = self._write(tmp_path, data, 8000)
+        y, sr = read_audio_file(path)
+        expected, expected_sr = librosa.load(path, sr=None)
+        assert sr == expected_sr == 8000
+        assert y.dtype == np.float32
+        np.testing.assert_array_equal(y, expected)
+
+    def test_multichannel_is_averaged_to_mono(self, tmp_path):
+        import librosa
+
+        rng = np.random.default_rng(1)
+        data = rng.uniform(-0.5, 0.5, (4000, 3)).astype(np.float32)
+        path = self._write(tmp_path, data, 8000)
+        y, _ = read_audio_file(path)
+        expected, _ = librosa.load(path, sr=None, mono=True)
+        np.testing.assert_allclose(y, expected, atol=1e-6)
+
+    def test_block_reads_match_a_single_read(self, tmp_path, monkeypatch):
+        rng = np.random.default_rng(2)
+        path = self._write(tmp_path, rng.uniform(-0.5, 0.5, (5000, 2)), 8000)
+        whole, _ = read_audio_file(path)
+        monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 64)
+        blocked, _ = read_audio_file(path)
+        np.testing.assert_array_equal(blocked, whole)
+
+    def test_block_size_scales_with_channel_count(self, tmp_path, monkeypatch):
+        # the budget is in samples, so a file declaring many channels gets
+        # proportionally fewer frames per block
+        import soundfile as sf
+
+        monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 600)
+        path = self._write(tmp_path, np.zeros((1000, 6)), 8000)
+        with patch.object(sf.SoundFile, "blocks", return_value=iter(())) as spy:
+            read_audio_file(path)
+        assert spy.call_args.kwargs["blocksize"] == 100
+
+    def test_more_channels_than_the_block_budget(self, tmp_path, monkeypatch):
+        # each block holds at least one frame, however many channels
+        monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 2)
+        path = self._write(tmp_path, np.full((10, 6), 0.25), 8000)
+        y, _ = read_audio_file(path)
+        np.testing.assert_allclose(y, np.full(10, 0.25), atol=1e-4)
+
+    def test_rate_checked_before_decoding(self, tmp_path):
+        import soundfile as sf
+
+        path = self._write(tmp_path, np.zeros(100), 1)
+        with (
+            patch.object(sf.SoundFile, "blocks") as mock_blocks,
+            pytest.raises(ValueError, match="Unsupported sample rate"),
+        ):
+            read_audio_file(path)
+        mock_blocks.assert_not_called()
+
+    def test_stops_decoding_once_past_the_cap(self, tmp_path, monkeypatch):
+        import soundfile as sf
+
+        monkeypatch.setattr(audio, "MAX_DURATION_SECONDS", 1)
+        monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 1000)
+        path = self._write(tmp_path, np.zeros(4000 * 5), 4000)
+        read = []
+        original = sf.SoundFile.blocks
+
+        def spy(self, *args, **kwargs):
+            for block in original(self, *args, **kwargs):
+                read.append(len(block))
+                yield block
+
+        with (
+            patch.object(sf.SoundFile, "blocks", spy),
+            pytest.raises(ValueError, match="longer than 1s"),
+        ):
+            read_audio_file(path)
+        assert sum(read) == 5000  # one block past the 4000-frame cap, not 20000
+
+    def test_empty_file_gives_empty_audio(self, tmp_path):
+        path = self._write(tmp_path, np.zeros(0), 8000)
+        y, sr = read_audio_file(path)
+        assert y.shape == (0,)
+        assert sr == 8000
 
 
 class TestResample:

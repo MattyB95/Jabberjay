@@ -6,7 +6,7 @@ import torch
 from loguru import logger
 from transformers import Pipeline, pipeline
 
-from Jabberjay.Utilities.audio import resample
+from Jabberjay.Utilities.audio import check_duration, resample
 from Jabberjay.Utilities.device import get_device
 from Jabberjay.Utilities.hugging_face import revision_for
 from Jabberjay.Utilities.label_normalizer import normalize_pipeline_scores
@@ -36,6 +36,7 @@ def run_pipeline(
     sr: float,
     model_name: str,
     label_map: Mapping[str, Label] | None = None,
+    max_seconds: float | None = None,
 ) -> list[PredictionScore]:
     """Run a cached transformers audio-classification pipeline on ``y``.
 
@@ -44,7 +45,12 @@ def run_pipeline(
     torchaudio call: that call has no guard for rates whose sinc kernel
     would be huge. For ordinary rates both make the same torchaudio call,
     so scores are unchanged.
+
+    ``max_seconds`` caps the clip for models that read it whole, checked
+    before the model is loaded.
     """
+    if max_seconds is not None:
+        check_duration(len(y), sr, max_seconds, who=model_name)
     pipe = load_pipeline("audio-classification", model_id)
     extractor = pipe.feature_extractor
     if extractor is None:  # every audio-classification checkpoint ships one

@@ -1,9 +1,11 @@
 """Audio input validation and the fixed-length framing shared by several models."""
 
 import math
+import os
 
 import librosa
 import numpy as np
+import soundfile as sf
 import torch
 import torchaudio
 from loguru import logger
@@ -17,6 +19,16 @@ from loguru import logger
 MIN_SAMPLE_RATE = 4_000
 MAX_SAMPLE_RATE = 384_000
 MAX_DURATION_SECONDS = 600
+
+# HuBERT, Wav2Vec2 and WavLM read the whole clip in one pass, and their
+# memory grows with its length: HuBERT on CPU peaks at about 3 GB for 60s
+# and 5.6 GB for 5 minutes (Wav2Vec2, a larger model, needs more). Those
+# models take at most this much audio.
+MAX_WHOLE_CLIP_SECONDS = 60
+
+# Samples (frames x channels) read_audio_file() decodes per block: memory
+# stays bounded by this however many channels a file declares.
+_READ_BLOCK_SAMPLES = 1 << 20
 
 # torchaudio's polyphase resampler builds a kernel of about
 # (target / g) x (source / g) taps, where g = gcd(source, target). Standard
@@ -43,13 +55,49 @@ def check_sample_rate(sr: object) -> float:
     return float(sr)
 
 
-def check_duration(n_samples: int, sr: float) -> None:
-    """Raise ``ValueError`` if ``n_samples`` at ``sr`` exceeds the duration cap."""
-    if n_samples > MAX_DURATION_SECONDS * sr:
+def check_duration(
+    n_samples: int, sr: float, max_seconds: float | None = None, who: str = "Jabberjay"
+) -> None:
+    """Raise ``ValueError`` if ``n_samples`` at ``sr`` is over ``max_seconds``.
+
+    ``max_seconds`` defaults to ``MAX_DURATION_SECONDS``; ``who`` names what
+    imposes the limit in the message.
+    """
+    limit = MAX_DURATION_SECONDS if max_seconds is None else max_seconds
+    if n_samples > limit * sr:
         raise ValueError(
-            f"Audio is longer than {MAX_DURATION_SECONDS}s, the most Jabberjay "
-            "accepts. Trim or split the clip first."
+            f"Audio is longer than {limit}s, the most {who} accepts. "
+            "Trim or split the clip first."
         )
+
+
+def read_audio_file(path: str | os.PathLike) -> tuple[np.ndarray, int]:
+    """Decode an audio file as mono float32 at its native rate, within bounds.
+
+    The header's sample rate is checked before anything is decoded, then the
+    file is read in blocks of at most ``_READ_BLOCK_SAMPLES`` samples, each
+    averaged to mono as it is read. Memory is therefore bounded by the
+    duration cap alone, whatever the header claims for the rate, the length
+    or the channel count, and a file over ``MAX_DURATION_SECONDS`` stops
+    being decoded as soon as it passes the cap.
+
+    Raises:
+        ValueError: If the sample rate is unsupported or the audio is longer
+            than ``MAX_DURATION_SECONDS``.
+        soundfile.LibsndfileError: If the file can't be decoded.
+    """
+    with sf.SoundFile(path) as f:
+        sr = f.samplerate
+        check_sample_rate(sr)
+        blocksize = max(1, _READ_BLOCK_SAMPLES // f.channels)
+        chunks: list[np.ndarray] = []
+        n_frames = 0
+        for block in f.blocks(blocksize=blocksize, dtype="float32", always_2d=True):
+            n_frames += block.shape[0]
+            check_duration(n_frames, sr)
+            chunks.append(block.mean(axis=1) if f.channels > 1 else block[:, 0])
+    y = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+    return y, sr
 
 
 def prepare_audio(y: object, sr: object) -> tuple[np.ndarray, float]:
@@ -82,6 +130,14 @@ def prepare_audio(y: object, sr: object) -> tuple[np.ndarray, float]:
 
     if samples.size == 0:
         raise ValueError("Audio array is empty — nothing to classify.")
+    if samples.ndim not in (1, 2):
+        raise ValueError(
+            "Audio must be a 1-D (mono) or 2-D (multi-channel) array, "
+            f"got shape {samples.shape}."
+        )
+    # Check the length from the shape, before the float64 copy and downmix
+    # below allocate anything; in 2-D input the longer axis is time
+    check_duration(max(samples.shape), rate)
 
     # Scale integer PCM before any downmix: mean() would silently promote it
     # to float64 and skip this
@@ -95,13 +151,7 @@ def prepare_audio(y: object, sr: object) -> tuple[np.ndarray, float]:
         channel_axis = 0 if samples.shape[0] <= samples.shape[1] else 1
         logger.debug(f"Downmixing {samples.shape[channel_axis]} channels to mono")
         samples = samples.mean(axis=channel_axis)
-    elif samples.ndim != 1:
-        raise ValueError(
-            "Audio must be a 1-D (mono) or 2-D (multi-channel) array, "
-            f"got shape {samples.shape}."
-        )
 
-    check_duration(samples.shape[0], rate)
     samples = np.ascontiguousarray(samples, dtype=np.float32)
     if not np.isfinite(samples).all():
         raise ValueError("Audio contains NaN or infinite samples.")

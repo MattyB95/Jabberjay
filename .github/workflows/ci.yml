@@ -161,12 +161,28 @@ jobs:
           NAME=$(grep '^name = ' pyproject.toml | sed 's/name = "\(.*\)"/\1/' \
             | tr '[:upper:]' '[:lower:]' | tr '_.' '--')
           VERSION=$(grep '^version = ' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
-          STATUS=$(curl -s -o /dev/null -w '%{http_code}' -L \
-            "https://pypi.org/pypi/${NAME}/${VERSION}/json" || true)
+          # -sS: a transport error (DNS, TLS, a dropped connection) is an
+          # error, never a skip; the body goes outside the checkout so it
+          # can't end up in the sdist
+          RELEASE_JSON="${RUNNER_TEMP}/pypi-release.json"
+          if ! STATUS=$(curl -sS -o "$RELEASE_JSON" -w '%{http_code}' -L \
+            "https://pypi.org/pypi/${NAME}/${VERSION}/json"); then
+            echo "::error::Could not reach PyPI to check for ${NAME} ${VERSION}"
+            exit 1
+          fi
           case "$STATUS" in
             200)
-              echo "::notice title=Publish skipped::${NAME} ${VERSION} is already on PyPI; bump the version to release"
-              echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+              # Skip only a complete release: one that lacks its wheel or
+              # sdist (an interrupted upload) needs fixing by hand, as PyPI
+              # won't accept a re-upload of the file that did arrive
+              if jq -e '[.urls[].packagetype] | index("bdist_wheel") and index("sdist")' \
+                "$RELEASE_JSON" > /dev/null; then
+                echo "::notice title=Publish skipped::${NAME} ${VERSION} is already on PyPI; bump the version to release"
+                echo "exists=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "::error::${NAME} ${VERSION} is on PyPI without both a wheel and an sdist; upload the missing file by hand"
+                exit 1
+              fi ;;
             404)
               echo "Publishing ${NAME} ${VERSION}"
               echo "exists=false" >> "$GITHUB_OUTPUT" ;;

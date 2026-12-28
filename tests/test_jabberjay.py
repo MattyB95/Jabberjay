@@ -306,38 +306,31 @@ class TestLoadErrors:
     def test_load_raises_value_error_on_corrupt_file(self):
         jj = Jabberjay()
         with (
-            patch("librosa.load", side_effect=RuntimeError("codec error")),
+            patch("soundfile.SoundFile", side_effect=RuntimeError("codec error")),
             pytest.raises(ValueError, match="Failed to load"),
         ):
             jj.load(RES_DIR / "bonafide" / "bonafide.flac")
 
-    def test_load_decodes_at_most_just_past_the_duration_cap(self):
-        from Jabberjay.Utilities.audio import MAX_DURATION_SECONDS
+    def test_load_rejects_audio_longer_than_cap(self, tmp_path, monkeypatch):
+        import soundfile as sf
 
-        with patch(
-            "librosa.load", return_value=(np.zeros(16000, dtype=np.float32), 16000)
-        ) as mock_load:
-            Jabberjay.load(RES_DIR / "bonafide" / "bonafide.flac")
-        assert mock_load.call_args.kwargs["duration"] == MAX_DURATION_SECONDS + 1
-
-    def test_load_rejects_audio_longer_than_cap(self):
         from Jabberjay.Utilities import audio
 
-        too_long = np.zeros(4000 * (audio.MAX_DURATION_SECONDS + 1), dtype=np.float32)
-        with (
-            patch("librosa.load", return_value=(too_long, 4000)),
-            pytest.raises(ValueError, match="longer than"),
-        ):
-            Jabberjay.load(RES_DIR / "bonafide" / "bonafide.flac")
+        monkeypatch.setattr(audio, "MAX_DURATION_SECONDS", 2)
+        path = tmp_path / "long.wav"
+        sf.write(path, np.zeros(4000 * 3, dtype=np.float32), 4000)
+        with pytest.raises(ValueError, match="longer than 2s"):
+            Jabberjay.load(path)
 
-    def test_load_rejects_header_rate_before_length(self):
+    def test_load_rejects_header_rate_before_decoding(self, tmp_path):
         # a header claiming 1 Hz makes a short file look hours long; the rate
         # is the real problem, so that is what the error must name
-        with (
-            patch("librosa.load", return_value=(np.zeros(601, dtype=np.float32), 1)),
-            pytest.raises(ValueError, match="Unsupported sample rate"),
-        ):
-            Jabberjay.load(RES_DIR / "bonafide" / "bonafide.flac")
+        import soundfile as sf
+
+        path = tmp_path / "one_hz.wav"
+        sf.write(path, np.zeros(2000, dtype=np.float32), 1)
+        with pytest.raises(ValueError, match="Unsupported sample rate"):
+            Jabberjay.load(path)
 
 
 class TestDetectDispatch:

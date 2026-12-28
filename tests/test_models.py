@@ -100,6 +100,46 @@ class TestRunPipelineResampling:
             predict(y=AUDIO[0], sr=AUDIO[1])
 
 
+class TestWholeClipLimit:
+    """HuBERT, Wav2Vec2 and WavLM read the whole clip at once, so they take
+    at most MAX_WHOLE_CLIP_SECONDS; AST frames its input and has no limit."""
+
+    @pytest.mark.parametrize("module", ["HuBERT", "Wav2Vec2", "WavLM"])
+    def test_over_limit_rejected_before_loading(self, module):
+        import importlib
+
+        from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
+
+        predict = importlib.import_module(f"Jabberjay.Models.{module}.run").predict
+        too_long = np.zeros(16000 * MAX_WHOLE_CLIP_SECONDS + 1, dtype=np.float32)
+        mock_factory = MagicMock(return_value=_mock_pipeline())
+        with (
+            patch(_PIPELINE_PATH, mock_factory),
+            pytest.raises(ValueError, match=f"the most {module} accepts"),
+        ):
+            predict(y=too_long, sr=16000.0)
+        mock_factory.assert_not_called()
+
+    @pytest.mark.parametrize("module", ["HuBERT", "Wav2Vec2", "WavLM"])
+    def test_at_limit_accepted(self, module):
+        import importlib
+
+        from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
+
+        predict = importlib.import_module(f"Jabberjay.Models.{module}.run").predict
+        at_limit = np.zeros(16000 * MAX_WHOLE_CLIP_SECONDS, dtype=np.float32)
+        with patch(_PIPELINE_PATH, return_value=_mock_pipeline()):
+            assert predict(y=at_limit, sr=16000.0)
+
+    def test_ast_has_no_whole_clip_limit(self):
+        from Jabberjay.Models.Transformer.AST.run import predict
+        from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
+
+        long_clip = np.zeros(16000 * (MAX_WHOLE_CLIP_SECONDS + 1), dtype=np.float32)
+        with patch(_PIPELINE_PATH, return_value=_mock_pipeline()):
+            assert predict(y=long_clip, sr=16000.0, dataset=Dataset.VoxCelebSpoof)
+
+
 class TestWav2Vec2Predict:
     def test_returns_normalised_scores(self):
         from Jabberjay.Models.Wav2Vec2.run import predict

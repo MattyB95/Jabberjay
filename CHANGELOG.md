@@ -28,8 +28,15 @@ fixes. No changes to results for audio within the new limits.
   with 16 kHz (such as 44,101 Hz) made torchaudio build a ~2.8 GB resampling
   kernel. `detect()` and `load()` now accept only whole-number sample rates
   from 4 kHz to 384 kHz and at most ten minutes of audio, raising
-  `ValueError` otherwise; `load()` decodes no more than that, and the limits
-  are `MIN_SAMPLE_RATE`, `MAX_SAMPLE_RATE` and `MAX_DURATION_SECONDS` in
+  `ValueError` otherwise. HuBERT, Wav2Vec2 and WavLM read the whole clip at
+  once and their memory grows with its length (HuBERT on CPU needs ~3 GB
+  for 60 s and ~5.6 GB for 5 minutes), so they take at most 60 seconds.
+  `load()` checks the header's rate before decoding anything, then reads in
+  blocks averaged to mono as they arrive and stops at the cap, so memory
+  stays bounded whatever the header claims for the rate, length or channel
+  count; `prepare_audio` checks the length from the array's shape before
+  converting it. The limits are `MIN_SAMPLE_RATE`, `MAX_SAMPLE_RATE`,
+  `MAX_DURATION_SECONDS` and `MAX_WHOLE_CLIP_SECONDS` in
   `Jabberjay.Utilities.audio`. Rates whose torchaudio kernel would be huge
   are resampled with soxr instead, and HuBERT, Wav2Vec2, WavLM and AST now
   resample through the same guarded path rather than inside the
@@ -67,14 +74,17 @@ fixes. No changes to results for audio within the new limits.
 - Lockfile refreshed to the latest compatible release of every package
   (including `filelock` 4.7.0, `urllib3` 2.8.1, `regex` 2026.12.31,
   `typer` 0.30.2, `httpx2` 2.18.3, `kernels` 0.19.3)
+- `soundfile>=0.14.0` is a direct dependency again: `load()` now decodes
+  through it in bounded blocks (it was already installed via librosa)
 - Dependency floors raised to these versions: `huggingface-hub>=2.8.0`;
   dev: `ty>=1.5.0`, `ruff>=0.17.8`, `mkdocs-material>=9.8.3`. `torch` stays
   at `>=2.15.0` for this patch release, as RawNet2 now loads on both 2.15
   and 2.16; every other floor already matched the latest release
 
 ### Added
-- `scripts/resave_rawnet2_checkpoint.py` — re-saves the RawNet2 checkpoint in
-  PyTorch's zipfile format and verifies the weights are unchanged
+- `scripts/resave_rawnet2_checkpoint.py` — re-saves the original RawNet2
+  checkpoint (pinned in the script to its legacy revision) in PyTorch's
+  zipfile format and verifies the weights are unchanged
 
 ### Changed
 - **CodeQL scans GitHub Actions workflows again** — `codeql.yml` now analyses
@@ -92,8 +102,9 @@ fixes. No changes to results for audio within the new limits.
   matrix
 - **PyPI publishing skips versions already on PyPI** — a push to `main`
   without a version bump (a hotfix PR) previously failed CI at "Publish to
-  PyPI" with "File already exists"; it now skips with a notice, and still
-  fails if PyPI can't be reached
+  PyPI" with "File already exists"; it now skips with a notice when PyPI
+  lists both the wheel and the sdist, and fails if PyPI can't be reached or
+  a release is missing either file
 - RawNet2's loader is now tested to use `weights_only=True`, as DFArena's
   already was
 
