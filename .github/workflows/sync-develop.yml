@@ -4,6 +4,13 @@
 # main exactly — eliminating the "already-merged commits reappear" problem
 # that squash merging causes on long-lived branches.
 #
+# The reset only happens when develop has nothing main lacks: a trial merge
+# of develop into main must leave main's tree unchanged. After a release
+# (develop squash-merged into main) that always holds. After a hotfix PR
+# straight into main, develop may still carry unreleased work, which a reset
+# would wipe from the remote, so the job fails instead and asks for main to
+# be merged into develop by hand.
+#
 # Uses the default GITHUB_TOKEN, which intentionally does not re-trigger
 # other workflows on the force-push (CI already passed on main).
 
@@ -25,5 +32,28 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check develop has no unreleased work
+        id: guard
+        run: |
+          develop=$(git rev-parse origin/develop)
+          echo "develop=$develop" >> "$GITHUB_OUTPUT"
+          # Exits non-zero on conflicts, which also means unreleased work
+          if merged=$(git merge-tree --write-tree HEAD "$develop") \
+              && [ "$merged" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+            echo "develop ${develop:0:7} is fully contained in main; resetting"
+          else
+            echo "::error title=develop not reset::develop (${develop:0:7}) has" \
+              "changes that are not in main, so resetting it would discard" \
+              "them. Merge main into develop by hand instead."
+            git log --oneline HEAD.."$develop"
+            exit 1
+          fi
+
       - name: Reset develop to main
-        run: git push --force-with-lease origin HEAD:refs/heads/develop
+        # Lease on the commit checked above, so a push to develop after the
+        # check is never overwritten
+        env:
+          DEVELOP_SHA: ${{ steps.guard.outputs.develop }}
+        run: >
+          git push --force-with-lease="refs/heads/develop:$DEVELOP_SHA"
+          origin HEAD:refs/heads/develop
