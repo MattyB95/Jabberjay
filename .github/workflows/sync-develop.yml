@@ -4,6 +4,12 @@
 # main exactly — eliminating the "already-merged commits reappear" problem
 # that squash merging causes on long-lived branches.
 #
+# The reset only happens when develop's files are identical to main's, so it
+# can never discard anything. After a release (develop squash-merged into
+# main) that holds. After a hotfix PR straight into main, develop may still
+# carry unreleased work, which a reset would wipe from the remote, so the job
+# fails instead and asks for main to be merged into develop by hand.
+#
 # Uses the default GITHUB_TOKEN, which intentionally does not re-trigger
 # other workflows on the force-push (CI already passed on main).
 
@@ -25,5 +31,30 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check develop has no unreleased work
+        id: guard
+        run: |
+          develop=$(git rev-parse origin/develop)
+          echo "develop=$develop" >> "$GITHUB_OUTPUT"
+          # Compare content, not history: squash merging means develop's
+          # commits are never ancestors of main. Identical trees mean the reset
+          # loses nothing; anything else (unreleased work, or a revert pushed
+          # after the release) fails closed.
+          if [ "$(git rev-parse "$develop^{tree}")" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+            echo "develop ${develop:0:7} matches main; resetting"
+          else
+            echo "::error title=develop not reset::develop (${develop:0:7})" \
+              "differs from main, so resetting it could discard work. Merge" \
+              "main into develop by hand instead."
+            git diff --stat HEAD "$develop"
+            exit 1
+          fi
+
       - name: Reset develop to main
-        run: git push --force-with-lease origin HEAD:refs/heads/develop
+        # Lease on the commit checked above, so a push to develop after the
+        # check is never overwritten
+        env:
+          DEVELOP_SHA: ${{ steps.guard.outputs.develop }}
+        run: >
+          git push --force-with-lease="refs/heads/develop:$DEVELOP_SHA"
+          origin HEAD:refs/heads/develop
