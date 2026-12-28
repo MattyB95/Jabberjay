@@ -40,7 +40,7 @@ Models differ in how much of a clip they actually score. For a long recording, a
 | VIT                                                    | The whole clip, squeezed into a single spectrogram image          |
 | Wav2Vec2, HuBERT, WavLM, Classical                     | The whole clip                                                    |
 
-Audio can be passed at any sample rate — each model resamples to the rate it was trained at (16 kHz, or 22.05 kHz for VIT and Classical).
+Audio can be passed at any whole-number sample rate from 4 kHz to 384 kHz — each model resamples to the rate it was trained at (16 kHz, or 22.05 kHz for VIT and Classical). Clips longer than ten minutes are rejected; trim or split them first.
 
 ---
 

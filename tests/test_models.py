@@ -31,6 +31,7 @@ def _mock_pipeline(raw_scores=None):
         raw_scores = FAKE_RAW_SCORES
     mock_pipe = MagicMock()
     mock_pipe.return_value = raw_scores
+    mock_pipe.feature_extractor.sampling_rate = 16000
     return mock_pipe
 
 
@@ -71,6 +72,32 @@ class TestHuBERTPredict:
             predict(y=AUDIO[0], sr=AUDIO[1])
 
         assert str(mock_factory.call_args.kwargs["device"]) == "cuda"
+
+
+class TestRunPipelineResampling:
+    def test_audio_resampled_to_feature_extractor_rate(self):
+        # run_pipeline resamples itself, so the pipeline's own unguarded
+        # torchaudio resample never runs
+        from Jabberjay.Models.HuBERT.run import predict
+
+        mock_pipe = _mock_pipeline()
+        with patch(_PIPELINE_PATH, return_value=mock_pipe):
+            predict(y=np.zeros(8000, dtype=np.float32), sr=8000.0)
+
+        inputs = mock_pipe.call_args.args[0]
+        assert inputs["sampling_rate"] == 16000
+        assert inputs["raw"].shape == (16000,)
+
+    def test_missing_feature_extractor_is_a_clear_error(self):
+        from Jabberjay.Models.HuBERT.run import predict
+
+        mock_pipe = _mock_pipeline()
+        mock_pipe.feature_extractor = None
+        with (
+            patch(_PIPELINE_PATH, return_value=mock_pipe),
+            pytest.raises(RuntimeError, match="no feature extractor"),
+        ):
+            predict(y=AUDIO[0], sr=AUDIO[1])
 
 
 class TestWav2Vec2Predict:
@@ -784,12 +811,14 @@ class TestRawNet2Predict:
                 f"{_RAWNET}.download_pretrained_model",
                 return_value="/fake/model.pth",
             ) as mock_download,
-            patch("torch.load", return_value={} if state_dict is None else state_dict),
+            patch(
+                "torch.load", return_value={} if state_dict is None else state_dict
+            ) as mock_load,
         ):
             y = AUDIO[0] if y is None else y
             result = predict(y=y, sr=sr)
             predict(y=y, sr=sr)
-        return result, mock_model, mock_rawnet, mock_download
+        return result, mock_model, mock_rawnet, mock_download, mock_load
 
     def test_sincconv_filters_buffer_is_not_persisted_in_state_dict(self):
         from Jabberjay.Models.RawNet2.model import SincConv
@@ -808,6 +837,12 @@ class TestRawNet2Predict:
         with pytest.raises(ValueError, match="Input audio array is empty"):
             self._predict(y=np.zeros(0, dtype=np.float32))
 
+    def test_loads_weights_safely(self):
+        # weights_only=True refuses pickled code in the checkpoint; the pinned
+        # revision is the other half of that protection
+        *_, mock_load = self._predict()
+        assert mock_load.call_args.kwargs["weights_only"] is True
+
     def test_returns_both_class_probabilities_from_log_softmax(self):
         import math
 
@@ -823,6 +858,6 @@ class TestRawNet2Predict:
         assert mock_model.call_args.args[0].shape == (1, 64600)
 
     def test_model_is_loaded_once_across_repeated_calls(self):
-        *_, mock_rawnet, mock_download = self._predict()
+        *_, mock_rawnet, mock_download, _ = self._predict()
         mock_rawnet.assert_called_once()
         mock_download.assert_called_once()

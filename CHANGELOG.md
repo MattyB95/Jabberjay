@@ -9,32 +9,93 @@ Jabberjay follows [PEP 440](https://peps.python.org/pep-0440/) versioning, aimin
 
 ## [Unreleased]
 
-### Changed
-- **CodeQL scans GitHub Actions workflows again** — `codeql.yml` now analyses
-  `actions` alongside `python`, restoring the workflow scanning the earlier
-  CodeQL default setup did (its `/language:actions` results had gone stale
-  since September)
-- `uv audit` in CI ignores GHSA-rr9w-vmjp-9cg9 (Pillow `ImageMath`) until a
-  fixed Pillow is released; Jabberjay only uses `PIL.Image`, so it is not
-  affected, and the advisory was failing the lint job and blocking the test
-  matrix
-- **`sync-develop.yml` no longer wipes unreleased work** — it resets `develop`
-  to `main` only when their files are identical, so the reset can never
-  discard anything.
-  After a hotfix merged straight into `main`, it now fails with an error
-  instead of discarding `develop`'s unreleased commits, and the reset's
-  `--force-with-lease` is pinned to the commit that was checked
+_Nothing yet._
 
-### Added
-- `scripts/resave_rawnet2_checkpoint.py` — re-saves the RawNet2 checkpoint in
-  PyTorch's zipfile format and verifies the weights are unchanged
+---
+
+## [0.3.1] — 2026-12-28
+
+Fixes RawNet2 on PyTorch 2.16: in 0.3.0, which allows any `torch>=2.15.0`,
+RawNet2 failed to load on a fresh install. Also limits on input audio that
+stop a crafted file from exhausting memory, a dependency refresh and CI
+fixes. No changes to results for audio within the new limits.
+
+### Security
+- **Input audio is bounded** — the sample rate comes from the file header (or
+  the caller) and every model resamples the whole clip, so a few-KB file
+  could exhaust memory in a service that scores uploaded audio: a header
+  claiming 1 Hz was upsampled up to 22,050×, and a rate sharing no factor
+  with 16 kHz (such as 44,101 Hz) made torchaudio build a ~2.8 GB resampling
+  kernel. `detect()` and `load()` now accept only whole-number sample rates
+  from 4 kHz to 384 kHz and at most ten minutes of audio, raising
+  `ValueError` otherwise; `load()` decodes no more than that, and the limits
+  are `MIN_SAMPLE_RATE`, `MAX_SAMPLE_RATE` and `MAX_DURATION_SECONDS` in
+  `Jabberjay.Utilities.audio`. Rates whose torchaudio kernel would be huge
+  are resampled with soxr instead, and HuBERT, Wav2Vec2, WavLM and AST now
+  resample through the same guarded path rather than inside the
+  transformers pipeline; every standard rate makes the same torchaudio call
+  as before
+- **PyPI publishing runs in protected deployment environments** — the
+  publish jobs now run in the `testpypi` and `pypi` GitHub environments, so
+  the trusted publishers can be bound to them. Before, the only branch gate
+  was the job's `if:`, which anyone able to push a branch could edit
 
 ### Fixed
 - **RawNet2 loads on PyTorch 2.16** — torch 2.16 refuses to load legacy
   (pre-1.6 format) checkpoints with `weights_only=True`, which made RawNet2
   fail with `UnpicklingError`. The pinned weights now point to a revision of
   `MattyB95/pre_trained_DF_RawNet2` re-saved in the zipfile format; the
-  weights are identical, so results are unchanged
+  weights are identical, so results are unchanged, and the new checkpoint
+  loads on torch 2.15 as well
+
+### Dependencies
+- `torch` 2.15.0 → 2.16.0 (lockfile; pulls in newer NVIDIA CUDA wheels on
+  Linux: `nvidia-cublas` 13.4.3.11, `nvidia-cudnn-cu13` 9.28.1.4,
+  `nvidia-nccl-cu13` 2.32.3, `nvidia-nvshmem-cu13` 3.8.0,
+  `nvidia-cusparselt-cu13` 0.8.1.post1), `huggingface-hub` 2.7.0 → 2.8.0;
+  verified with the integration suite — every model still matches its
+  recorded reference scores
+- Dev: `ty` 1.4.0 → 1.5.0, `ruff` 0.17.7 → 0.17.8, `mkdocs-material` 9.8.2 →
+  9.8.3, `coverage` 7.18.1, `mkdocstrings-python` 2.0.12
+  (`pymdown-extensions` 14.1, `markdown` 3.11.5; docs build unchanged)
+- Spectra pins moved to the latest commits of `lab260/spectra_0`,
+  `lab260/Spectra-AASIST` and `lab260/Spectra-AASIST3`; the newer commits
+  add benchmark scores, model cards and the publisher's own scripts, and
+  `model.safetensors` (the only file Jabberjay loads) is byte-identical, so
+  results are unchanged. Every other model was already pinned to its latest
+  commit
+- Lockfile refreshed to the latest compatible release of every package
+  (including `filelock` 4.7.0, `urllib3` 2.8.1, `regex` 2026.12.31,
+  `typer` 0.30.2, `httpx2` 2.18.3, `kernels` 0.19.3)
+- Dependency floors raised to these versions: `huggingface-hub>=2.8.0`;
+  dev: `ty>=1.5.0`, `ruff>=0.17.8`, `mkdocs-material>=9.8.3`. `torch` stays
+  at `>=2.15.0` for this patch release, as RawNet2 now loads on both 2.15
+  and 2.16; every other floor already matched the latest release
+
+### Added
+- `scripts/resave_rawnet2_checkpoint.py` — re-saves the RawNet2 checkpoint in
+  PyTorch's zipfile format and verifies the weights are unchanged
+
+### Changed
+- **CodeQL scans GitHub Actions workflows again** — `codeql.yml` now analyses
+  `actions` alongside `python`, restoring the workflow scanning the earlier
+  CodeQL default setup did (its `/language:actions` results had gone stale
+  since September)
+- **`sync-develop.yml` no longer wipes unreleased work** — it resets `develop`
+  to `main` only when their files are identical, so the reset can never
+  discard anything. After a hotfix merged straight into `main`, it now fails
+  with an error instead of discarding `develop`'s unreleased commits, and the
+  reset's `--force-with-lease` is pinned to the commit that was checked
+- `uv audit` in CI ignores GHSA-rr9w-vmjp-9cg9 (Pillow `ImageMath`) until a
+  fixed Pillow is released; Jabberjay only uses `PIL.Image`, so it is not
+  affected, and the advisory was failing the lint job and blocking the test
+  matrix
+- **PyPI publishing skips versions already on PyPI** — a push to `main`
+  without a version bump (a hotfix PR) previously failed CI at "Publish to
+  PyPI" with "File already exists"; it now skips with a notice, and still
+  fails if PyPI can't be reached
+- RawNet2's loader is now tested to use `weights_only=True`, as DFArena's
+  already was
 
 ---
 
@@ -817,7 +878,8 @@ a full dependency refresh. No changes to Jabberjay's code or results.
 - Command-line interface (`jabberjay <audio>`)
 - GitHub Actions CI workflow and ruff linting
 
-[Unreleased]: https://github.com/MattyB95/Jabberjay/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/MattyB95/Jabberjay/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/MattyB95/Jabberjay/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/MattyB95/Jabberjay/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/MattyB95/Jabberjay/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/MattyB95/Jabberjay/compare/v0.1.2...v0.1.3

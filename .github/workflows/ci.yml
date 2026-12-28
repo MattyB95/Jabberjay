@@ -9,10 +9,15 @@
 # ----------
 # No API tokens or secrets: both jobs use PyPI / TestPyPI trusted publishing
 # (OIDC, via `id-token: write`), configured on each index's project settings.
+# Each job runs in a GitHub deployment environment (`testpypi`, `pypi`) that
+# only its branch may deploy to, and each trusted publisher names that
+# environment. The `if:` on a job is not a control on its own: anyone who can
+# push a branch can edit it, but not the environment's branch rule.
 #
 # Version strategy
 # ----------------
-# Bump `version` in pyproject.toml before merging to main.
+# Bump `version` in pyproject.toml before merging to main. A push to main
+# whose version is already on PyPI (e.g. a hotfix) skips publishing.
 # Each push to develop auto-appends .dev<RUN_NUMBER> so TestPyPI always
 # receives a unique, sortable pre-release (e.g. 0.1.0.dev42).
 
@@ -105,6 +110,9 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     needs: [test]
     runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/Jabberjay
     permissions:
       contents: read
       id-token: write  # required for OIDC trusted publisher authentication
@@ -134,18 +142,48 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test]
     runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/Jabberjay
     permissions:
       contents: read
       id-token: write  # required for OIDC trusted publisher authentication
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A push to main without a version bump (e.g. a hotfix PR) has nothing
+      # new to publish: PyPI would reject the re-upload with "File already
+      # exists" and fail the run. Anything other than a clear 404 fails, so an
+      # unreachable PyPI never skips a real release.
+      - name: Check version is not already on PyPI
+        id: pypi
+        run: |
+          NAME=$(grep '^name = ' pyproject.toml | sed 's/name = "\(.*\)"/\1/' \
+            | tr '[:upper:]' '[:lower:]' | tr '_.' '--')
+          VERSION=$(grep '^version = ' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' -L \
+            "https://pypi.org/pypi/${NAME}/${VERSION}/json" || true)
+          case "$STATUS" in
+            200)
+              echo "::notice title=Publish skipped::${NAME} ${VERSION} is already on PyPI; bump the version to release"
+              echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            404)
+              echo "Publishing ${NAME} ${VERSION}"
+              echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::PyPI returned HTTP ${STATUS} for ${NAME} ${VERSION}"
+              exit 1 ;;
+          esac
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.pypi.outputs.exists == 'false'
         with:
           enable-cache: true
 
       - name: Build package
+        if: steps.pypi.outputs.exists == 'false'
         run: uv build
 
       - name: Publish to PyPI
+        if: steps.pypi.outputs.exists == 'false'
         run: uv publish

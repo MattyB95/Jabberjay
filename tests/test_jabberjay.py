@@ -311,6 +311,34 @@ class TestLoadErrors:
         ):
             jj.load(RES_DIR / "bonafide" / "bonafide.flac")
 
+    def test_load_decodes_at_most_just_past_the_duration_cap(self):
+        from Jabberjay.Utilities.audio import MAX_DURATION_SECONDS
+
+        with patch(
+            "librosa.load", return_value=(np.zeros(16000, dtype=np.float32), 16000)
+        ) as mock_load:
+            Jabberjay.load(RES_DIR / "bonafide" / "bonafide.flac")
+        assert mock_load.call_args.kwargs["duration"] == MAX_DURATION_SECONDS + 1
+
+    def test_load_rejects_audio_longer_than_cap(self):
+        from Jabberjay.Utilities import audio
+
+        too_long = np.zeros(4000 * (audio.MAX_DURATION_SECONDS + 1), dtype=np.float32)
+        with (
+            patch("librosa.load", return_value=(too_long, 4000)),
+            pytest.raises(ValueError, match="longer than"),
+        ):
+            Jabberjay.load(RES_DIR / "bonafide" / "bonafide.flac")
+
+    def test_load_rejects_header_rate_before_length(self):
+        # a header claiming 1 Hz makes a short file look hours long; the rate
+        # is the real problem, so that is what the error must name
+        with (
+            patch("librosa.load", return_value=(np.zeros(601, dtype=np.float32), 1)),
+            pytest.raises(ValueError, match="Unsupported sample rate"),
+        ):
+            Jabberjay.load(RES_DIR / "bonafide" / "bonafide.flac")
+
 
 class TestDetectDispatch:
     def setup_method(self):

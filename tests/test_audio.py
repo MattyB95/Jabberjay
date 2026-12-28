@@ -1,9 +1,12 @@
 """Unit tests for audio input validation and fixed-length framing."""
 
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 import torch
 
+from Jabberjay.Utilities import audio
 from Jabberjay.Utilities.audio import fixed_length, prepare_audio, resample
 
 
@@ -57,6 +60,33 @@ class TestPrepareAudio:
     def test_invalid_sample_rate_rejected(self, sr):
         with pytest.raises(ValueError, match="sample rate"):
             prepare_audio(np.ones(4), sr)
+
+    @pytest.mark.parametrize("sr", [16000.5, 44100.1])
+    def test_fractional_sample_rate_rejected(self, sr):
+        # models resample with int(sr); a fractional rate would be truncated
+        with pytest.raises(ValueError, match="whole number"):
+            prepare_audio(np.ones(4), sr)
+
+    @pytest.mark.parametrize("sr", [1, 3999, 384001, 4_000_000_000])
+    def test_out_of_range_sample_rate_rejected(self, sr):
+        # a header claiming 1 Hz would be upsampled thousands of times
+        with pytest.raises(ValueError, match="Unsupported sample rate"):
+            prepare_audio(np.ones(4), sr)
+
+    @pytest.mark.parametrize("sr", [4000, 384000, 44100.0])
+    def test_sample_rate_range_bounds_accepted(self, sr):
+        _, out_sr = prepare_audio(np.ones(4), sr)
+        assert out_sr == float(sr)
+
+    def test_audio_longer_than_cap_rejected(self, monkeypatch):
+        monkeypatch.setattr(audio, "MAX_DURATION_SECONDS", 2)
+        with pytest.raises(ValueError, match="longer than 2s"):
+            prepare_audio(np.ones(8001), 4000)
+
+    def test_audio_at_cap_accepted(self, monkeypatch):
+        monkeypatch.setattr(audio, "MAX_DURATION_SECONDS", 2)
+        y, _ = prepare_audio(np.ones((2, 8000)), 4000)
+        assert y.shape == (8000,)
 
     @pytest.mark.parametrize("sr", ["16000", None, True])
     def test_non_numeric_sample_rate_rejected(self, sr):
@@ -119,6 +149,21 @@ class TestResample:
 
     def test_changes_length_by_rate_ratio(self):
         out = resample(np.ones(8000, dtype=np.float32), 8000, 16000)
+        assert out.shape == (16000,)
+
+    def test_standard_rate_uses_torchaudio(self):
+        with patch("librosa.resample") as mock_soxr:
+            out = resample(np.ones(4410, dtype=np.float32), 44100, 16000)
+        mock_soxr.assert_not_called()
+        assert out.shape == (1600,)
+
+    def test_coprime_rate_avoids_huge_sinc_kernel(self):
+        # 44101 shares no factor with 16000: torchaudio's kernel would be
+        # ~16000 x 44101 taps (~2.8 GB), so soxr must be used instead
+        with patch("torchaudio.functional.resample") as mock_sinc:
+            out = resample(np.ones(44101, dtype=np.float32), 44101, 16000)
+        mock_sinc.assert_not_called()
+        assert out.dtype == torch.float32
         assert out.shape == (16000,)
 
 

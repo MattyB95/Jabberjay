@@ -10,7 +10,12 @@ import numpy as np
 from loguru import logger
 
 from Jabberjay.Utilities import model_cache
-from Jabberjay.Utilities.audio import prepare_audio
+from Jabberjay.Utilities.audio import (
+    MAX_DURATION_SECONDS,
+    check_duration,
+    check_sample_rate,
+    prepare_audio,
+)
 from Jabberjay.Utilities.enum_handler import (
     Dataset,
     EnumAction,
@@ -157,6 +162,12 @@ class Jabberjay:
 
         No resampling happens here; each model resamples to the rate it was
         trained at, so audio is only ever resampled once.
+
+        Raises:
+            FileNotFoundError: If ``path`` doesn't exist.
+            ValueError: If the file can't be decoded, is longer than
+                ``MAX_DURATION_SECONDS``, or its header gives an unsupported
+                sample rate.
         """
         path = os.fspath(path)
         logger.debug(f"Loading audio file: {path}")
@@ -168,9 +179,14 @@ class Jabberjay:
         if not Path(path).exists():
             raise FileNotFoundError(f"Audio file not found: {path}")
         try:
-            y, sr = librosa.load(path, sr=None)
+            # Decode at most one second past the cap: enough to tell that a
+            # clip is too long without decoding all of a huge file
+            y, sr = librosa.load(path, sr=None, duration=MAX_DURATION_SECONDS + 1)
         except (OSError, RuntimeError, EOFError) as exc:
             raise ValueError(f"Failed to load audio from '{path}': {exc}") from exc
+        # Rate first: a bogus header rate also makes the length meaningless
+        check_sample_rate(sr)
+        check_duration(len(y), sr)
         logger.info(f"Loaded {len(y) / sr:.2f}s of audio at {int(sr)}Hz")
         return y, sr
 
@@ -186,8 +202,9 @@ class Jabberjay:
 
         Args:
             audio: Path to an audio file, or a pre-loaded ``(samples,
-                sample_rate)`` tuple at any sample rate. Samples may be float
-                or integer PCM, mono or multi-channel (downmixed to mono).
+                sample_rate)`` tuple at any whole-number rate from 4 kHz to
+                384 kHz, up to ten minutes long. Samples may be float or
+                integer PCM, mono or multi-channel (downmixed to mono).
             model: Model to use — a Model member or its name, case-insensitive
                 (e.g. ``"VIT"`` or ``"vit"``).
             visualisation: Spectrogram type for VIT. Member or name.
@@ -199,8 +216,9 @@ class Jabberjay:
 
         Raises:
             FileNotFoundError: If ``audio`` is a path that doesn't exist.
-            ValueError: If the audio is empty, non-finite, wrongly shaped or
-                unreadable, a required argument is ``None``, or a name is
+            ValueError: If the audio is empty, non-finite, wrongly shaped,
+                unreadable, longer than ten minutes or at an unsupported
+                sample rate, a required argument is ``None``, or a name is
                 unrecognised (``InvalidChoiceError``, also a ``KeyError``).
 
         Note:
