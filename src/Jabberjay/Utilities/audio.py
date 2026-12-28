@@ -83,8 +83,9 @@ def read_audio_file(
 
     The header's sample rate is checked before anything is decoded. The file
     is then read in blocks of at most ``_READ_BLOCK_SAMPLES`` samples, each
-    averaged to mono straight into one output buffer, and reading stops one
-    frame past the duration limit. Memory is therefore bounded by the limit
+    averaged to mono straight into one output buffer, counting only the
+    frames each read actually returns, and reading stops one frame past the
+    duration limit. Memory is therefore bounded by the limit
     alone, whatever the header claims for the rate, length or channel count.
 
     ``max_seconds`` (default ``MAX_DURATION_SECONDS``) and ``who`` are as for
@@ -105,11 +106,17 @@ def read_audio_file(
         # the cap bounds it, and it grows if the header understates the length
         claimed = _header_frames(f)
         out = np.empty(min(claimed, cap) if claimed > 0 else blocksize, np.float32)
+        # read() returns only the frames it decoded, which can be fewer than
+        # asked for; blocks() would yield the full block regardless, padding
+        # it with stale data. Count what each read returns; zero means EOF.
+        buffer = np.empty((blocksize, f.channels), np.float32)
         n = 0
-        for block in f.blocks(
-            blocksize=blocksize, dtype="float32", always_2d=True, frames=cap
-        ):
+        while True:
+            want = min(blocksize, cap - n)
+            block = f.read(want, dtype="float32", always_2d=True, out=buffer[:want])
             m = block.shape[0]
+            if m == 0:
+                break
             check_duration(n + m, sr, limit, who)
             if n + m > out.shape[0]:
                 grown = np.empty(min(max(2 * out.shape[0], n + m), cap), np.float32)

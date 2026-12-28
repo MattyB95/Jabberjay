@@ -33,10 +33,10 @@ fixes. No changes to results for audio within the new limits.
   for 60 s and ~5.6 GB for 5 minutes), so they take at most 60 seconds,
   enforced while the file is loaded so a longer one is never fully decoded.
   `load()` checks the header's rate before decoding anything, then reads in
-  blocks averaged to mono straight into one buffer and stops one frame past
-  the limit, so memory stays bounded whatever the header claims for the
+  blocks averaged to mono straight into one buffer, counting only the
+  frames each read returns, and stops one frame past the limit, so memory stays bounded whatever the header claims for the
   rate, length or channel count (the largest file allowed, 384 kHz × 10
-  minutes, peaks at 1.2 GB); `prepare_audio` checks the length from the
+  minutes, peaks at 1.0 GB); `prepare_audio` checks the length from the
   array's shape before converting it. AST now drops samples past the ~10 s
   of frames it scores before feature extraction, which kept growing with
   the clip; its scores are bit-identical. The limits are `MIN_SAMPLE_RATE`, `MAX_SAMPLE_RATE`,
@@ -109,7 +109,8 @@ fixes. No changes to results for audio within the new limits.
   PyPI" with "File already exists"; it now skips with a notice when PyPI
   lists both the wheel and the sdist, and fails if PyPI can't be reached
   (within 60 s) or a release is missing either file. Publish runs queue
-  rather than overlap, so two quick pushes to `main` can't race to upload
+  in order rather than overlap or replace one another, so quick pushes to
+  `main` can't race to upload or drop a waiting release
 - RawNet2's loader is now tested to use `weights_only=True`, as DFArena's
   already was
 

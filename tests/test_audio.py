@@ -206,9 +206,12 @@ class TestReadAudioFile:
 
         monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 600)
         path = self._write(tmp_path, np.zeros((1000, 6)), 8000)
-        with patch.object(sf.SoundFile, "blocks", return_value=iter(())) as spy:
+        original = sf.SoundFile.read
+        with patch.object(
+            sf.SoundFile, "read", autospec=True, side_effect=original
+        ) as spy:
             read_audio_file(path)
-        assert spy.call_args.kwargs["blocksize"] == 100
+        assert spy.call_args_list[0].args[1] == 100  # frames requested per read
 
     def test_more_channels_than_the_block_budget(self, tmp_path, monkeypatch):
         # each block holds at least one frame, however many channels
@@ -222,11 +225,11 @@ class TestReadAudioFile:
 
         path = self._write(tmp_path, np.zeros(100), 1)
         with (
-            patch.object(sf.SoundFile, "blocks") as mock_blocks,
+            patch.object(sf.SoundFile, "read") as mock_read,
             pytest.raises(ValueError, match="Unsupported sample rate"),
         ):
             read_audio_file(path)
-        mock_blocks.assert_not_called()
+        mock_read.assert_not_called()
 
     def test_stops_decoding_once_past_the_cap(self, tmp_path, monkeypatch):
         import soundfile as sf
@@ -235,19 +238,39 @@ class TestReadAudioFile:
         monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 1000)
         path = self._write(tmp_path, np.zeros(4000 * 5), 4000)
         read = []
-        original = sf.SoundFile.blocks
+        original = sf.SoundFile.read
 
         def spy(self, *args, **kwargs):
-            for block in original(self, *args, **kwargs):
-                read.append(len(block))
-                yield block
+            block = original(self, *args, **kwargs)
+            read.append(len(block))
+            return block
 
         with (
-            patch.object(sf.SoundFile, "blocks", spy),
+            patch.object(sf.SoundFile, "read", spy),
             pytest.raises(ValueError, match="longer than 1s"),
         ):
             read_audio_file(path)
         assert sum(read) == 4001  # one frame past the 4000-frame cap, not 20000
+
+    def test_short_reads_count_only_decoded_frames(self, tmp_path, monkeypatch):
+        # a decoder may return fewer frames than asked for; only those are
+        # audio, and reading continues until a read returns none
+        import soundfile as sf
+
+        monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 1000)
+        data = np.random.default_rng(4).uniform(-0.5, 0.5, (5000, 2))
+        path = self._write(tmp_path, data, 8000)
+        expected, _ = read_audio_file(path)
+        original = sf.SoundFile.read
+
+        def short_read(self, frames=-1, *args, out=None, **kwargs):
+            if out is not None:
+                out = out[:7]  # the decoder delivers 7 frames per call
+            return original(self, min(frames, 7), *args, out=out, **kwargs)
+
+        with patch.object(sf.SoundFile, "read", short_read):
+            y, _ = read_audio_file(path)
+        np.testing.assert_array_equal(y, expected)
 
     def test_peak_memory_is_one_output_buffer(self, tmp_path, monkeypatch):
         # blocks are averaged straight into the output; keeping them and
