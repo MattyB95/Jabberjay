@@ -145,6 +145,12 @@ jobs:
     environment:
       name: pypi
       url: https://pypi.org/p/Jabberjay
+    # One publish at a time: two quick pushes to main would otherwise both
+    # see the version missing and race to upload it. The later run waits,
+    # then finds the release on PyPI and skips.
+    concurrency:
+      group: pypi-publish
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write  # required for OIDC trusted publisher authentication
@@ -161,11 +167,12 @@ jobs:
           NAME=$(grep '^name = ' pyproject.toml | sed 's/name = "\(.*\)"/\1/' \
             | tr '[:upper:]' '[:lower:]' | tr '_.' '--')
           VERSION=$(grep '^version = ' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
-          # -sS: a transport error (DNS, TLS, a dropped connection) is an
-          # error, never a skip; the body goes outside the checkout so it
-          # can't end up in the sdist
+          # -sS: a transport error (DNS, TLS, a dropped connection, or a
+          # stall past the deadline) is an error, never a skip; the body goes
+          # outside the checkout so it can't end up in the sdist
           RELEASE_JSON="${RUNNER_TEMP}/pypi-release.json"
-          if ! STATUS=$(curl -sS -o "$RELEASE_JSON" -w '%{http_code}' -L \
+          if ! STATUS=$(curl -sS --connect-timeout 10 --max-time 60 \
+            -o "$RELEASE_JSON" -w '%{http_code}' -L \
             "https://pypi.org/pypi/${NAME}/${VERSION}/json"); then
             echo "::error::Could not reach PyPI to check for ${NAME} ${VERSION}"
             exit 1

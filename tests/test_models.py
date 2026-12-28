@@ -32,6 +32,7 @@ def _mock_pipeline(raw_scores=None):
     mock_pipe = MagicMock()
     mock_pipe.return_value = raw_scores
     mock_pipe.feature_extractor.sampling_rate = 16000
+    mock_pipe.feature_extractor.max_length = 1024
     return mock_pipe
 
 
@@ -130,6 +131,20 @@ class TestWholeClipLimit:
         at_limit = np.zeros(16000 * MAX_WHOLE_CLIP_SECONDS, dtype=np.float32)
         with patch(_PIPELINE_PATH, return_value=_mock_pipeline()):
             assert predict(y=at_limit, sr=16000.0)
+
+    def test_ast_drops_samples_past_its_scored_frames(self):
+        # AST scores the first max_length Kaldi frames (25 ms every 10 ms),
+        # so only (1024 - 1) * 160 + 400 samples at 16 kHz can matter
+        from Jabberjay.Models.Transformer.AST.run import predict
+
+        mock_pipe = _mock_pipeline()
+        with patch(_PIPELINE_PATH, return_value=mock_pipe):
+            predict(
+                y=np.zeros(16000 * 30, dtype=np.float32),
+                sr=16000.0,
+                dataset=Dataset.VoxCelebSpoof,
+            )
+        assert mock_pipe.call_args.args[0]["raw"].shape == (164_080,)
 
     def test_ast_has_no_whole_clip_limit(self):
         from Jabberjay.Models.Transformer.AST.run import predict

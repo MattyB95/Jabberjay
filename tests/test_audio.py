@@ -247,7 +247,41 @@ class TestReadAudioFile:
             pytest.raises(ValueError, match="longer than 1s"),
         ):
             read_audio_file(path)
-        assert sum(read) == 5000  # one block past the 4000-frame cap, not 20000
+        assert sum(read) == 4001  # one frame past the 4000-frame cap, not 20000
+
+    def test_peak_memory_is_one_output_buffer(self, tmp_path, monkeypatch):
+        # blocks are averaged straight into the output; keeping them and
+        # concatenating would hold two full copies at once
+        import tracemalloc
+
+        monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 20_000)
+        path = self._write(tmp_path, np.zeros((400_000, 2)), 8000)
+        tracemalloc.start()
+        try:
+            y, _ = read_audio_file(path)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert y.shape == (400_000,)
+        assert peak < 1.5 * y.nbytes
+
+    @pytest.mark.parametrize("claimed", [0, 10, 10**9])
+    def test_header_frame_count_is_not_trusted(self, tmp_path, monkeypatch, claimed):
+        # unknown, understated (buffer grows) or overstated (trimmed to fit);
+        # small blocks make the buffer grow mid-read, after data is written
+        monkeypatch.setattr(audio, "_READ_BLOCK_SAMPLES", 700)
+        data = np.random.default_rng(3).uniform(-0.5, 0.5, 5000).astype(np.float32)
+        path = self._write(tmp_path, data, 8000)
+        expected, _ = read_audio_file(path)
+        with patch.object(audio, "_header_frames", return_value=claimed):
+            y, _ = read_audio_file(path)
+        np.testing.assert_array_equal(y, expected)
+        assert y.base is None or y.base.shape == y.shape
+
+    def test_lower_limit_for_a_model(self, tmp_path):
+        path = self._write(tmp_path, np.zeros(4000 * 3), 4000)
+        with pytest.raises(ValueError, match="longer than 2s, the most HuBERT"):
+            read_audio_file(path, max_seconds=2, who="HuBERT")
 
     def test_empty_file_gives_empty_audio(self, tmp_path):
         path = self._write(tmp_path, np.zeros(0), 8000)

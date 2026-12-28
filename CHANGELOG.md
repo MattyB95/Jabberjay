@@ -30,12 +30,16 @@ fixes. No changes to results for audio within the new limits.
   from 4 kHz to 384 kHz and at most ten minutes of audio, raising
   `ValueError` otherwise. HuBERT, Wav2Vec2 and WavLM read the whole clip at
   once and their memory grows with its length (HuBERT on CPU needs ~3 GB
-  for 60 s and ~5.6 GB for 5 minutes), so they take at most 60 seconds.
+  for 60 s and ~5.6 GB for 5 minutes), so they take at most 60 seconds,
+  enforced while the file is loaded so a longer one is never fully decoded.
   `load()` checks the header's rate before decoding anything, then reads in
-  blocks averaged to mono as they arrive and stops at the cap, so memory
-  stays bounded whatever the header claims for the rate, length or channel
-  count; `prepare_audio` checks the length from the array's shape before
-  converting it. The limits are `MIN_SAMPLE_RATE`, `MAX_SAMPLE_RATE`,
+  blocks averaged to mono straight into one buffer and stops one frame past
+  the limit, so memory stays bounded whatever the header claims for the
+  rate, length or channel count (the largest file allowed, 384 kHz × 10
+  minutes, peaks at 1.2 GB); `prepare_audio` checks the length from the
+  array's shape before converting it. AST now drops samples past the ~10 s
+  of frames it scores before feature extraction, which kept growing with
+  the clip; its scores are bit-identical. The limits are `MIN_SAMPLE_RATE`, `MAX_SAMPLE_RATE`,
   `MAX_DURATION_SECONDS` and `MAX_WHOLE_CLIP_SECONDS` in
   `Jabberjay.Utilities.audio`. Rates whose torchaudio kernel would be huge
   are resampled with soxr instead, and HuBERT, Wav2Vec2, WavLM and AST now
@@ -103,8 +107,9 @@ fixes. No changes to results for audio within the new limits.
 - **PyPI publishing skips versions already on PyPI** — a push to `main`
   without a version bump (a hotfix PR) previously failed CI at "Publish to
   PyPI" with "File already exists"; it now skips with a notice when PyPI
-  lists both the wheel and the sdist, and fails if PyPI can't be reached or
-  a release is missing either file
+  lists both the wheel and the sdist, and fails if PyPI can't be reached
+  (within 60 s) or a release is missing either file. Publish runs queue
+  rather than overlap, so two quick pushes to `main` can't race to upload
 - RawNet2's loader is now tested to use `weights_only=True`, as DFArena's
   already was
 

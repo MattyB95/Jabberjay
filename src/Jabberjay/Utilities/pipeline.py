@@ -1,5 +1,5 @@
-from collections.abc import Mapping
-from typing import Literal
+from collections.abc import Callable, Mapping
+from typing import Any, Literal
 
 import numpy as np
 import torch
@@ -37,6 +37,7 @@ def run_pipeline(
     model_name: str,
     label_map: Mapping[str, Label] | None = None,
     max_seconds: float | None = None,
+    scored_samples: Callable[[Any], int] | None = None,
 ) -> list[PredictionScore]:
     """Run a cached transformers audio-classification pipeline on ``y``.
 
@@ -47,7 +48,9 @@ def run_pipeline(
     so scores are unchanged.
 
     ``max_seconds`` caps the clip for models that read it whole, checked
-    before the model is loaded.
+    before the model is loaded. ``scored_samples``, given the feature
+    extractor, returns how many resampled samples can affect the result;
+    the rest are dropped before feature extraction.
     """
     if max_seconds is not None:
         check_duration(len(y), sr, max_seconds, who=model_name)
@@ -58,5 +61,7 @@ def run_pipeline(
     target_sr = int(extractor.sampling_rate)
     logger.debug(f"Running {model_name} inference on {len(y)} samples at {int(sr)}Hz")
     audio = resample(y, sr, target_sr).numpy()
+    if scored_samples is not None:
+        audio = audio[: scored_samples(extractor)]
     raw = pipe({"raw": audio, "sampling_rate": target_sr})
     return normalize_pipeline_scores(raw, label_map=label_map)

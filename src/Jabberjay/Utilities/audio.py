@@ -71,36 +71,63 @@ def check_duration(
         )
 
 
-def read_audio_file(path: str | os.PathLike) -> tuple[np.ndarray, int]:
+def _header_frames(f: sf.SoundFile) -> int:
+    """The frame count the file's header claims; may be absent or wrong."""
+    return f.frames
+
+
+def read_audio_file(
+    path: str | os.PathLike, max_seconds: float | None = None, who: str = "Jabberjay"
+) -> tuple[np.ndarray, int]:
     """Decode an audio file as mono float32 at its native rate, within bounds.
 
-    The header's sample rate is checked before anything is decoded, then the
-    file is read in blocks of at most ``_READ_BLOCK_SAMPLES`` samples, each
-    averaged to mono as it is read. Memory is therefore bounded by the
-    duration cap alone, whatever the header claims for the rate, the length
-    or the channel count, and a file over ``MAX_DURATION_SECONDS`` stops
-    being decoded as soon as it passes the cap.
+    The header's sample rate is checked before anything is decoded. The file
+    is then read in blocks of at most ``_READ_BLOCK_SAMPLES`` samples, each
+    averaged to mono straight into one output buffer, and reading stops one
+    frame past the duration limit. Memory is therefore bounded by the limit
+    alone, whatever the header claims for the rate, length or channel count.
+
+    ``max_seconds`` (default ``MAX_DURATION_SECONDS``) and ``who`` are as for
+    ``check_duration``; ``detect()`` passes a model's own, lower limit.
 
     Raises:
         ValueError: If the sample rate is unsupported or the audio is longer
-            than ``MAX_DURATION_SECONDS``.
+            than the limit.
         soundfile.LibsndfileError: If the file can't be decoded.
     """
+    limit = MAX_DURATION_SECONDS if max_seconds is None else max_seconds
     with sf.SoundFile(path) as f:
         sr = f.samplerate
         check_sample_rate(sr)
+        cap = int(limit * sr) + 1  # one frame past the limit proves it's too long
         blocksize = max(1, _READ_BLOCK_SAMPLES // f.channels)
-        chunks: list[np.ndarray] = []
-        n_frames = 0
-        for block in f.blocks(blocksize=blocksize, dtype="float32", always_2d=True):
-            n_frames += block.shape[0]
-            check_duration(n_frames, sr)
-            chunks.append(block.mean(axis=1) if f.channels > 1 else block[:, 0])
-    y = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
-    return y, sr
+        # Size the buffer from the header's frame count, but never trust it:
+        # the cap bounds it, and it grows if the header understates the length
+        claimed = _header_frames(f)
+        out = np.empty(min(claimed, cap) if claimed > 0 else blocksize, np.float32)
+        n = 0
+        for block in f.blocks(
+            blocksize=blocksize, dtype="float32", always_2d=True, frames=cap
+        ):
+            m = block.shape[0]
+            check_duration(n + m, sr, limit, who)
+            if n + m > out.shape[0]:
+                grown = np.empty(min(max(2 * out.shape[0], n + m), cap), np.float32)
+                grown[:n] = out[:n]
+                out = grown
+            if f.channels > 1:
+                np.mean(block, axis=1, out=out[n : n + m])
+            else:
+                out[n : n + m] = block[:, 0]
+            n += m
+    if n < out.shape[0]:  # the header overstated the length
+        out = out[:n].copy()
+    return out, sr
 
 
-def prepare_audio(y: object, sr: object) -> tuple[np.ndarray, float]:
+def prepare_audio(
+    y: object, sr: object, max_seconds: float | None = None, who: str = "Jabberjay"
+) -> tuple[np.ndarray, float]:
     """Validate pre-loaded audio and normalise it to mono float32 samples.
 
     Every model assumes a 1-D floating-point waveform; without this check a
@@ -116,9 +143,9 @@ def prepare_audio(y: object, sr: object) -> tuple[np.ndarray, float]:
 
     Raises:
         ValueError: If the audio is empty, non-numeric, has more than two
-            dimensions, contains NaN/inf, is longer than
-            ``MAX_DURATION_SECONDS``, or ``sr`` isn't a whole number of Hz
-            between ``MIN_SAMPLE_RATE`` and ``MAX_SAMPLE_RATE``.
+            dimensions, contains NaN/inf, is longer than ``max_seconds``
+            (default ``MAX_DURATION_SECONDS``), or ``sr`` isn't a whole
+            number of Hz between ``MIN_SAMPLE_RATE`` and ``MAX_SAMPLE_RATE``.
     """
     rate = check_sample_rate(sr)
 
@@ -137,7 +164,7 @@ def prepare_audio(y: object, sr: object) -> tuple[np.ndarray, float]:
         )
     # Check the length from the shape, before the float64 copy and downmix
     # below allocate anything; in 2-D input the longer axis is time
-    check_duration(max(samples.shape), rate)
+    check_duration(max(samples.shape), rate, max_seconds, who)
 
     # Scale integer PCM before any downmix: mean() would silently promote it
     # to float64 and skip this

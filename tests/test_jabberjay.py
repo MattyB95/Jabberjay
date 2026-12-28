@@ -333,6 +333,48 @@ class TestLoadErrors:
             Jabberjay.load(path)
 
 
+class TestModelDurationLimit:
+    """detect() applies a model's own limit while loading, so HuBERT,
+    Wav2Vec2 and WavLM refuse a long file before it is fully decoded."""
+
+    def test_file_over_model_limit_rejected_while_loading(self, tmp_path):
+        import soundfile as sf
+
+        from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
+
+        path = tmp_path / "long.wav"
+        sf.write(path, np.zeros(4000 * (MAX_WHOLE_CLIP_SECONDS + 5)), 4000)
+        with (
+            patch(
+                "Jabberjay.jabberjay.read_audio_file",
+                wraps=__import__(
+                    "Jabberjay.Utilities.audio", fromlist=["read_audio_file"]
+                ).read_audio_file,
+            ) as spy,
+            patch("importlib.import_module") as mock_import,
+            pytest.raises(ValueError, match="the most HuBERT accepts"),
+        ):
+            Jabberjay().detect(path, model=Model.HuBERT)
+        assert spy.call_args.args[1:] == (MAX_WHOLE_CLIP_SECONDS, "HuBERT")
+        mock_import.assert_not_called()
+
+    def test_array_over_model_limit_rejected_before_predict(self):
+        from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
+
+        too_long = np.zeros(16000 * MAX_WHOLE_CLIP_SECONDS + 1, dtype=np.float32)
+        with (
+            patch("importlib.import_module") as mock_import,
+            pytest.raises(ValueError, match="the most WavLM accepts"),
+        ):
+            Jabberjay().detect((too_long, 16000), model=Model.WavLM)
+        mock_import.assert_not_called()
+
+    def test_other_models_keep_the_global_limit(self):
+        spec_limits = {m: s.max_seconds for m, s in _MODELS.items()}
+        limited = {m for m, v in spec_limits.items() if v is not None}
+        assert limited == {Model.HuBERT, Model.Wav2Vec2, Model.WavLM}
+
+
 class TestDetectDispatch:
     def setup_method(self):
         self.jj = Jabberjay()
