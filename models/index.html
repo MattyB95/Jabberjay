@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1002,12 +1002,16 @@
 <td>The whole clip, squeezed into a single spectrogram image</td>
 </tr>
 <tr>
-<td>Wav2Vec2, HuBERT, WavLM, Classical</td>
+<td>Wav2Vec2, HuBERT, WavLM</td>
+<td>The whole clip, <strong>up to 60 s</strong> (longer clips are rejected)</td>
+</tr>
+<tr>
+<td>Classical</td>
 <td>The whole clip</td>
 </tr>
 </tbody>
 </table>
-<p>Audio can be passed at any sample rate — each model resamples to the rate it was trained at (16 kHz, or 22.05 kHz for VIT and Classical).</p>
+<p>Audio can be passed at any whole-number sample rate from 4 kHz to 384 kHz — each model resamples to the rate it was trained at (16 kHz, or 22.05 kHz for VIT and Classical). Clips longer than ten minutes are rejected, as are clips over 60 seconds for Wav2Vec2, HuBERT and WavLM, whose memory grows with the clip's length; trim or split them first.</p>
 <hr />
 <h2 id="vit">VIT</h2>
 <p>Vision Transformer classifiers that convert the audio to a 2D image (spectrogram) and classify it visually.</p>
