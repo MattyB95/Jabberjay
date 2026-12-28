@@ -62,7 +62,9 @@ jobs:
         run: uv run ty check
 
       - name: Audit dependencies for known vulnerabilities
-        run: uv audit
+        # GHSA-rr9w-vmjp-9cg9: Pillow ImageMath, no fixed release yet. Jabberjay
+        # only uses PIL.Image; the ignore lapses once a fix is published.
+        run: uv audit --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
 
   # ── Test matrix ────────────────────────────────────────────────────────────
   test:

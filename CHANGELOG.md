@@ -9,7 +9,15 @@ Jabberjay follows [PEP 440](https://peps.python.org/pep-0440/) versioning, aimin
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **CodeQL scans GitHub Actions workflows again** — `codeql.yml` now analyses
+  `actions` alongside `python`, restoring the workflow scanning the earlier
+  CodeQL default setup did (its `/language:actions` results had gone stale
+  since September)
+- `uv audit` in CI ignores GHSA-rr9w-vmjp-9cg9 (Pillow `ImageMath`) until a
+  fixed Pillow is released; Jabberjay only uses `PIL.Image`, so it is not
+  affected, and the advisory was failing the lint job and blocking the test
+  matrix
 
 ---
 
