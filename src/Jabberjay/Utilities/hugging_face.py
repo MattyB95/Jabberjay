@@ -12,7 +12,7 @@ REVISIONS: dict[str, str] = {
         "4d7e4aaaf0bdecb219ed81de4526b2fe68494121"
     ),
     # RawNet2
-    "MattyB95/pre_trained_DF_RawNet2": "7853bd7b723aeed2ada7ce92684c4c5a3c75627f",
+    "MattyB95/pre_trained_DF_RawNet2": "1a84e9f4bbd73cd4d3cc060cbb3971172babeeb7",
     # DF Arena (pickled .bin, always loaded with weights_only=True)
     "Speech-Arena-2025/DF_Arena_1B_V_1": "fb6ce85de12c2c5a509d89114adaf827dd75f49f",
     "facebook/wav2vec2-xls-r-1b": "35eaea9a0ed0f97592277d79208e40ab8917d1e3",

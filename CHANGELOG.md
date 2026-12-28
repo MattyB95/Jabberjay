@@ -19,6 +19,17 @@ Jabberjay follows [PEP 440](https://peps.python.org/pep-0440/) versioning, aimin
   affected, and the advisory was failing the lint job and blocking the test
   matrix
 
+### Added
+- `scripts/resave_rawnet2_checkpoint.py` — re-saves the RawNet2 checkpoint in
+  PyTorch's zipfile format and verifies the weights are unchanged
+
+### Fixed
+- **RawNet2 loads on PyTorch 2.16** — torch 2.16 refuses to load legacy
+  (pre-1.6 format) checkpoints with `weights_only=True`, which made RawNet2
+  fail with `UnpicklingError`. The pinned weights now point to a revision of
+  `MattyB95/pre_trained_DF_RawNet2` re-saved in the zipfile format; the
+  weights are identical, so results are unchanged
+
 ---
 
 ## [0.3.0] — 2026-12-15
