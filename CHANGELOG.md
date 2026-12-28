@@ -18,6 +18,11 @@ Jabberjay follows [PEP 440](https://peps.python.org/pep-0440/) versioning, aimin
   fixed Pillow is released; Jabberjay only uses `PIL.Image`, so it is not
   affected, and the advisory was failing the lint job and blocking the test
   matrix
+- **`sync-develop.yml` no longer wipes unreleased work** — it resets `develop`
+  to `main` only when a trial merge shows `develop` has nothing `main` lacks.
+  After a hotfix merged straight into `main`, it now fails with an error
+  instead of discarding `develop`'s unreleased commits, and the reset's
+  `--force-with-lease` is pinned to the commit that was checked
 
 ### Added
 - `scripts/resave_rawnet2_checkpoint.py` — re-saves the RawNet2 checkpoint in
