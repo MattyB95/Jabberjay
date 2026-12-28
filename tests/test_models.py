@@ -31,6 +31,8 @@ def _mock_pipeline(raw_scores=None):
         raw_scores = FAKE_RAW_SCORES
     mock_pipe = MagicMock()
     mock_pipe.return_value = raw_scores
+    mock_pipe.feature_extractor.sampling_rate = 16000
+    mock_pipe.feature_extractor.max_length = 1024
     return mock_pipe
 
 
@@ -71,6 +73,86 @@ class TestHuBERTPredict:
             predict(y=AUDIO[0], sr=AUDIO[1])
 
         assert str(mock_factory.call_args.kwargs["device"]) == "cuda"
+
+
+class TestRunPipelineResampling:
+    def test_audio_resampled_to_feature_extractor_rate(self):
+        # run_pipeline resamples itself, so the pipeline's own unguarded
+        # torchaudio resample never runs
+        from Jabberjay.Models.HuBERT.run import predict
+
+        mock_pipe = _mock_pipeline()
+        with patch(_PIPELINE_PATH, return_value=mock_pipe):
+            predict(y=np.zeros(8000, dtype=np.float32), sr=8000.0)
+
+        inputs = mock_pipe.call_args.args[0]
+        assert inputs["sampling_rate"] == 16000
+        assert inputs["raw"].shape == (16000,)
+
+    def test_missing_feature_extractor_is_a_clear_error(self):
+        from Jabberjay.Models.HuBERT.run import predict
+
+        mock_pipe = _mock_pipeline()
+        mock_pipe.feature_extractor = None
+        with (
+            patch(_PIPELINE_PATH, return_value=mock_pipe),
+            pytest.raises(RuntimeError, match="no feature extractor"),
+        ):
+            predict(y=AUDIO[0], sr=AUDIO[1])
+
+
+class TestWholeClipLimit:
+    """HuBERT, Wav2Vec2 and WavLM read the whole clip at once, so they take
+    at most MAX_WHOLE_CLIP_SECONDS; AST frames its input and has no limit."""
+
+    @pytest.mark.parametrize("module", ["HuBERT", "Wav2Vec2", "WavLM"])
+    def test_over_limit_rejected_before_loading(self, module):
+        import importlib
+
+        from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
+
+        predict = importlib.import_module(f"Jabberjay.Models.{module}.run").predict
+        too_long = np.zeros(16000 * MAX_WHOLE_CLIP_SECONDS + 1, dtype=np.float32)
+        mock_factory = MagicMock(return_value=_mock_pipeline())
+        with (
+            patch(_PIPELINE_PATH, mock_factory),
+            pytest.raises(ValueError, match=f"the most {module} accepts"),
+        ):
+            predict(y=too_long, sr=16000.0)
+        mock_factory.assert_not_called()
+
+    @pytest.mark.parametrize("module", ["HuBERT", "Wav2Vec2", "WavLM"])
+    def test_at_limit_accepted(self, module):
+        import importlib
+
+        from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
+
+        predict = importlib.import_module(f"Jabberjay.Models.{module}.run").predict
+        at_limit = np.zeros(16000 * MAX_WHOLE_CLIP_SECONDS, dtype=np.float32)
+        with patch(_PIPELINE_PATH, return_value=_mock_pipeline()):
+            assert predict(y=at_limit, sr=16000.0)
+
+    def test_ast_drops_samples_past_its_scored_frames(self):
+        # AST scores the first max_length Kaldi frames (25 ms every 10 ms),
+        # so only (1024 - 1) * 160 + 400 samples at 16 kHz can matter
+        from Jabberjay.Models.Transformer.AST.run import predict
+
+        mock_pipe = _mock_pipeline()
+        with patch(_PIPELINE_PATH, return_value=mock_pipe):
+            predict(
+                y=np.zeros(16000 * 30, dtype=np.float32),
+                sr=16000.0,
+                dataset=Dataset.VoxCelebSpoof,
+            )
+        assert mock_pipe.call_args.args[0]["raw"].shape == (164_080,)
+
+    def test_ast_has_no_whole_clip_limit(self):
+        from Jabberjay.Models.Transformer.AST.run import predict
+        from Jabberjay.Utilities.audio import MAX_WHOLE_CLIP_SECONDS
+
+        long_clip = np.zeros(16000 * (MAX_WHOLE_CLIP_SECONDS + 1), dtype=np.float32)
+        with patch(_PIPELINE_PATH, return_value=_mock_pipeline()):
+            assert predict(y=long_clip, sr=16000.0, dataset=Dataset.VoxCelebSpoof)
 
 
 class TestWav2Vec2Predict:
@@ -784,12 +866,14 @@ class TestRawNet2Predict:
                 f"{_RAWNET}.download_pretrained_model",
                 return_value="/fake/model.pth",
             ) as mock_download,
-            patch("torch.load", return_value={} if state_dict is None else state_dict),
+            patch(
+                "torch.load", return_value={} if state_dict is None else state_dict
+            ) as mock_load,
         ):
             y = AUDIO[0] if y is None else y
             result = predict(y=y, sr=sr)
             predict(y=y, sr=sr)
-        return result, mock_model, mock_rawnet, mock_download
+        return result, mock_model, mock_rawnet, mock_download, mock_load
 
     def test_sincconv_filters_buffer_is_not_persisted_in_state_dict(self):
         from Jabberjay.Models.RawNet2.model import SincConv
@@ -808,6 +892,12 @@ class TestRawNet2Predict:
         with pytest.raises(ValueError, match="Input audio array is empty"):
             self._predict(y=np.zeros(0, dtype=np.float32))
 
+    def test_loads_weights_safely(self):
+        # weights_only=True refuses pickled code in the checkpoint; the pinned
+        # revision is the other half of that protection
+        *_, mock_load = self._predict()
+        assert mock_load.call_args.kwargs["weights_only"] is True
+
     def test_returns_both_class_probabilities_from_log_softmax(self):
         import math
 
@@ -823,6 +913,6 @@ class TestRawNet2Predict:
         assert mock_model.call_args.args[0].shape == (1, 64600)
 
     def test_model_is_loaded_once_across_repeated_calls(self):
-        *_, mock_rawnet, mock_download = self._predict()
+        *_, mock_rawnet, mock_download, _ = self._predict()
         mock_rawnet.assert_called_once()
         mock_download.assert_called_once()

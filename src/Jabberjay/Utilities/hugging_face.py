@@ -12,14 +12,14 @@ REVISIONS: dict[str, str] = {
         "4d7e4aaaf0bdecb219ed81de4526b2fe68494121"
     ),
     # RawNet2
-    "MattyB95/pre_trained_DF_RawNet2": "7853bd7b723aeed2ada7ce92684c4c5a3c75627f",
+    "MattyB95/pre_trained_DF_RawNet2": "1a84e9f4bbd73cd4d3cc060cbb3971172babeeb7",
     # DF Arena (pickled .bin, always loaded with weights_only=True)
     "Speech-Arena-2025/DF_Arena_1B_V_1": "fb6ce85de12c2c5a509d89114adaf827dd75f49f",
     "facebook/wav2vec2-xls-r-1b": "35eaea9a0ed0f97592277d79208e40ab8917d1e3",
     # Spectra family, plus the base config their encoder is built from
-    "lab260/spectra_0": "b3fb6d5c9d8ce069996f100cbe10117fd74165f3",
-    "lab260/Spectra-AASIST": "eb65c2662d9e646d72557b3f4bdd08b000068c7f",
-    "lab260/Spectra-AASIST3": "bc0ded888080ddad493177bb53aa6f5b95219d7c",
+    "lab260/spectra_0": "d15ef6be103922ecbe4701326327327209c7ceca",
+    "lab260/Spectra-AASIST": "2961936f66a873e015ad10e082d561b4ae470ca5",
+    "lab260/Spectra-AASIST3": "cfa735b08f67d502866e64063d62ccfe4290a453",
     "facebook/wav2vec2-xls-r-300m": "1a640f32ac3e39899438a2931f9924c02f080a54",
     # Third-party transformers pipelines
     "abhishtagatya/hubert-base-960h-itw-deepfake": (

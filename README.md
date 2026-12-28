@@ -234,7 +234,7 @@ for entry in result.scores:
 
 #### Pre-loading audio
 
-Use `load()` when running multiple models on the same clip to avoid re-reading the file. It returns mono samples at the file's own sample rate; each model resamples to the rate it needs. You can also pass your own `(samples, sample_rate)` tuple — float or integer PCM, mono or multi-channel — and `detect()` validates and normalises it.
+Use `load()` when running multiple models on the same clip to avoid re-reading the file. It returns mono samples at the file's own sample rate; each model resamples to the rate it needs. You can also pass your own `(samples, sample_rate)` tuple — float or integer PCM, mono or multi-channel — and `detect()` validates and normalises it. Audio must be at a whole-number sample rate from 4 kHz to 384 kHz and at most ten minutes long (60 seconds for Wav2Vec2, HuBERT and WavLM, which read the whole clip at once); anything else raises `ValueError`, so a crafted upload can't exhaust memory.
 
 Each model is also cached in memory after its first `detect()` call, so calling it again later in the process reuses the already-loaded weights instead of reloading them. Call `Jabberjay.clear_cache()` to free that memory:
 
@@ -331,7 +331,7 @@ If you use Jabberjay in your research, please cite it. GitHub's **"Cite this rep
   title   = {Jabberjay},
   year    = {2026},
   url     = {https://github.com/MattyB95/Jabberjay},
-  version = {0.3.0},
+  version = {0.3.1},
   doi     = {10.5281/zenodo.19056977},
 }
 ```

@@ -5,12 +5,15 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import librosa
 import numpy as np
 from loguru import logger
 
 from Jabberjay.Utilities import model_cache
-from Jabberjay.Utilities.audio import prepare_audio
+from Jabberjay.Utilities.audio import (
+    MAX_WHOLE_CLIP_SECONDS,
+    prepare_audio,
+    read_audio_file,
+)
 from Jabberjay.Utilities.enum_handler import (
     Dataset,
     EnumAction,
@@ -61,13 +64,18 @@ class _ModelSpec:
     module: str
     needs_dataset: bool = False
     needs_visualisation: bool = False
+    # A model's own, lower duration limit, applied while the audio is loaded
+    # so an over-long file is refused before it is fully decoded
+    max_seconds: float | None = None
 
 
 _MODELS: dict[Model, _ModelSpec] = {
     Model.AST: _ModelSpec("Jabberjay.Models.Transformer.AST.run", needs_dataset=True),
     Model.Classical: _ModelSpec("Jabberjay.Models.Classical.run"),
     Model.DFArena1B: _ModelSpec("Jabberjay.Models.DFArena.run"),
-    Model.HuBERT: _ModelSpec("Jabberjay.Models.HuBERT.run"),
+    Model.HuBERT: _ModelSpec(
+        "Jabberjay.Models.HuBERT.run", max_seconds=MAX_WHOLE_CLIP_SECONDS
+    ),
     Model.RawNet2: _ModelSpec("Jabberjay.Models.RawNet2.run"),
     Model.Spectra0: _ModelSpec("Jabberjay.Models.Spectra0.run"),
     Model.SpectraAASIST: _ModelSpec("Jabberjay.Models.SpectraAASIST.run"),
@@ -77,8 +85,12 @@ _MODELS: dict[Model, _ModelSpec] = {
         needs_dataset=True,
         needs_visualisation=True,
     ),
-    Model.Wav2Vec2: _ModelSpec("Jabberjay.Models.Wav2Vec2.run"),
-    Model.WavLM: _ModelSpec("Jabberjay.Models.WavLM.run"),
+    Model.Wav2Vec2: _ModelSpec(
+        "Jabberjay.Models.Wav2Vec2.run", max_seconds=MAX_WHOLE_CLIP_SECONDS
+    ),
+    Model.WavLM: _ModelSpec(
+        "Jabberjay.Models.WavLM.run", max_seconds=MAX_WHOLE_CLIP_SECONDS
+    ),
 }
 
 
@@ -157,18 +169,32 @@ class Jabberjay:
 
         No resampling happens here; each model resamples to the rate it was
         trained at, so audio is only ever resampled once.
+
+        Raises:
+            FileNotFoundError: If ``path`` doesn't exist.
+            ValueError: If the file can't be decoded, is longer than
+                ``MAX_DURATION_SECONDS``, or its header gives an unsupported
+                sample rate.
         """
+        return Jabberjay._load_file(path)
+
+    @staticmethod
+    def _load_file(
+        path: str | os.PathLike,
+        max_seconds: float | None = None,
+        who: str = "Jabberjay",
+    ) -> Audio:
+        """``load()`` with an optional lower duration limit (see ``detect()``)."""
         path = os.fspath(path)
         logger.debug(f"Loading audio file: {path}")
-        # librosa 1.0 decodes via soundfile only, which raises an opaque
-        # LibsndfileError ("System error") for a missing path — catch that
-        # here so callers still get a clear FileNotFoundError. A path that
-        # exists but isn't a readable audio file (a directory, a non-audio
-        # file) falls through to librosa and surfaces as ValueError below.
+        # soundfile raises an opaque LibsndfileError ("System error") for a
+        # missing path — catch that here so callers still get a clear
+        # FileNotFoundError. A path that exists but isn't a readable audio
+        # file (a directory, a non-audio file) surfaces as ValueError below.
         if not Path(path).exists():
             raise FileNotFoundError(f"Audio file not found: {path}")
         try:
-            y, sr = librosa.load(path, sr=None)
+            y, sr = read_audio_file(path, max_seconds, who)
         except (OSError, RuntimeError, EOFError) as exc:
             raise ValueError(f"Failed to load audio from '{path}': {exc}") from exc
         logger.info(f"Loaded {len(y) / sr:.2f}s of audio at {int(sr)}Hz")
@@ -186,8 +212,10 @@ class Jabberjay:
 
         Args:
             audio: Path to an audio file, or a pre-loaded ``(samples,
-                sample_rate)`` tuple at any sample rate. Samples may be float
-                or integer PCM, mono or multi-channel (downmixed to mono).
+                sample_rate)`` tuple at any whole-number rate from 4 kHz to
+                384 kHz, up to ten minutes long (60 seconds for HuBERT,
+                Wav2Vec2 and WavLM). Samples may be float or
+                integer PCM, mono or multi-channel (downmixed to mono).
             model: Model to use — a Model member or its name, case-insensitive
                 (e.g. ``"VIT"`` or ``"vit"``).
             visualisation: Spectrogram type for VIT. Member or name.
@@ -199,8 +227,9 @@ class Jabberjay:
 
         Raises:
             FileNotFoundError: If ``audio`` is a path that doesn't exist.
-            ValueError: If the audio is empty, non-finite, wrongly shaped or
-                unreadable, a required argument is ``None``, or a name is
+            ValueError: If the audio is empty, non-finite, wrongly shaped,
+                unreadable, longer than its model accepts or at an unsupported
+                sample rate, a required argument is ``None``, or a name is
                 unrecognised (``InvalidChoiceError``, also a ``KeyError``).
 
         Note:
@@ -217,15 +246,19 @@ class Jabberjay:
         if dataset is not None:
             dataset = parse_enum(Dataset, dataset)
 
+        spec = _MODELS[model]
+        # A model with its own duration limit applies it while loading, so a
+        # file it would refuse is never fully decoded
+        max_seconds = spec.max_seconds
+        who = model.value if max_seconds is not None else "Jabberjay"
         if isinstance(audio, (str, os.PathLike)):
-            audio = self.load(audio)
+            audio = self._load_file(audio, max_seconds, who)
         if not isinstance(audio, tuple) or len(audio) != 2:
             raise ValueError(
                 "audio must be a file path or a (samples, sample_rate) tuple."
             )
-        y, sr = prepare_audio(*audio)
+        y, sr = prepare_audio(audio[0], audio[1], max_seconds, who)
 
-        spec = _MODELS[model]
         options: dict[str, Dataset | Visualisation] = {}
         if spec.needs_dataset:
             if dataset is None:
